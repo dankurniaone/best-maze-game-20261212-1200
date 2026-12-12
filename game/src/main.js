@@ -214,7 +214,9 @@ function update(dt) {
       game.shardsTaken++;
       audio.shard(game.shardsTaken - 1);
       burst(shard.x + 0.5, shard.y + 0.5, '#ffb84d', 18);
-      toast(`Ember shard ${game.shardsTaken} of ${game.shards.length}`);
+      toast(game.shardsTaken === game.shards.length
+        ? 'Every ember shard gathered. Now the gate.'
+        : `Ember shard ${game.shardsTaken} of ${game.shards.length}`);
     }
   }
 
@@ -613,7 +615,8 @@ function drawKeeper(o) {
   ctx.stroke();
   // lantern in hand
   const lx = cx + p.face * r * 0.95, ly = cy + r * 0.38 + Math.sin(game.animT * 5) * r * 0.08;
-  const halo = ctx.createRadialGradient(lx, ly, 1, lx, ly, r * 2.6);
+  const flicker = 1 + Math.sin(game.animT * 11) * 0.05 + Math.sin(game.animT * 23.7) * 0.03;
+  const halo = ctx.createRadialGradient(lx, ly, 1, lx, ly, r * 2.6 * flicker);
   halo.addColorStop(0, 'rgba(255,214,120,0.85)');
   halo.addColorStop(1, 'rgba(255,180,80,0)');
   ctx.fillStyle = halo;
