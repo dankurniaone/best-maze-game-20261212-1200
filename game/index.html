@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Emberwick Labyrinth</title>
+<style>
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: radial-gradient(1100px 700px at 42% 38%, #17264d 0%, #0d1734 55%, #060b1e 100%);
+  }
+  body { display: grid; place-items: center; }
+  #game {
+    display: block; touch-action: none; cursor: pointer;
+    border-radius: 18px;
+    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 201, 102, 0.25);
+  }
+  #status {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap;
+  }
+</style>
+</head>
+<body>
+<canvas id="game" width="1280" height="800"
+  aria-label="Emberwick Labyrinth: walk the lantern keeper through a moonlit maze to the glowing gate. WASD or arrow keys to walk, click a mapped cell to stroll there, shift to hurry, P to pause."></canvas>
+<p id="status" role="status" aria-live="polite"></p>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
