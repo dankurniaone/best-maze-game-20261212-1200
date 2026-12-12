@@ -3,28 +3,42 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Emberwick Labyrinth</title>
-<style>
-  html, body {
-    margin: 0; height: 100%; overflow: hidden;
-    background: radial-gradient(1100px 700px at 42% 38%, #17264d 0%, #0d1734 55%, #060b1e 100%);
-  }
-  body { display: grid; place-items: center; }
-  #game {
-    display: block; touch-action: none; cursor: pointer;
-    border-radius: 18px;
-    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 201, 102, 0.25);
-  }
-  #status {
-    position: absolute; width: 1px; height: 1px; overflow: hidden;
-    clip-path: inset(50%); white-space: nowrap;
-  }
-</style>
+<title>Tumblewick — a tilt-board marble maze</title>
+<link rel="stylesheet" href="src/style.css">
 </head>
 <body>
-<canvas id="game" width="1280" height="800"
-  aria-label="Emberwick Labyrinth: walk the lantern keeper through a moonlit maze to the glowing gate. WASD or arrow keys to walk, click a mapped cell to stroll there, shift to hurry, P to pause."></canvas>
-<p id="status" role="status" aria-live="polite"></p>
-<script type="module" src="./src/main.js"></script>
+<main id="stage">
+  <section id="board-wrap">
+    <canvas id="board" width="880" height="880" aria-label="Tumblewick maze board"></canvas>
+    <div id="banner" hidden></div>
+  </section>
+  <aside id="panel">
+    <h1>TUMBLEWICK</h1>
+    <p class="tag">Tilt the board. Sink the marble.</p>
+    <p id="level-name">Level 1 · First Tilt</p>
+    <div id="stats">
+      <div class="stat"><span>TIME</span><strong id="stat-time">0:00.0</strong></div>
+      <div class="stat"><span>TILTS</span><strong id="stat-tilts">0</strong></div>
+      <div class="stat"><span>STARS</span><strong id="stat-stars">0/3</strong></div>
+    </div>
+    <div id="map-head"><span id="map-label">MAP 0% ROLLED</span><span class="gate-key">◎ exit cup</span></div>
+    <div id="map-bar"><div id="map-fill"></div></div>
+    <canvas id="minimap" width="300" height="300" aria-label="Map that fills as the marble rolls"></canvas>
+    <ul id="legend">
+      <li><b>Arrows / WASD</b> or <b>hold mouse</b> — tilt the board</li>
+      <li><b>Shift</b> — gentle tilt for tight corners</li>
+      <li>★ stars hide off the safe line</li>
+      <li>● holes drop you back, +3 seconds</li>
+      <li>◆ buttons slide the brass gates open</li>
+    </ul>
+    <div id="buttons">
+      <button id="btn-restart" type="button">RESTART</button>
+      <button id="btn-levels" type="button">LEVELS</button>
+      <button id="btn-sound" type="button">SOUND ON</button>
+    </div>
+    <p id="par-line"></p>
+  </aside>
+</main>
+<script type="module" src="src/main.js"></script>
 </body>
 </html>

@@ -57,5 +57,5 @@ createServer((request, response) => {
   });
   createReadStream(file).pipe(response);
 }).listen(port, '127.0.0.1', () => {
-  console.log(`Emberwick Labyrinth is on http://localhost:${port}`);
+  console.log(`Tumblewick is on http://localhost:${port}`);
 });

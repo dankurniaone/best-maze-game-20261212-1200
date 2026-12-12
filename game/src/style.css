@@ -1,0 +1,76 @@
+/* Tumblewick shell: warm oak board, walnut panel, brass type. */
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; }
+body {
+  background: radial-gradient(1200px 800px at 38% 34%, #3a2a1c 0%, #241a10 58%, #140d07 100%);
+  font-family: Georgia, 'Times New Roman', serif;
+  color: #f3e5c8;
+  display: grid; place-items: center;
+}
+#stage { display: flex; gap: 18px; align-items: stretch; padding: 14px; }
+#board-wrap { position: relative; }
+#board {
+  display: block; width: min(92vh, 880px); height: min(92vh, 880px);
+  border-radius: 22px; cursor: grab; touch-action: none;
+  box-shadow: 0 34px 90px rgba(0,0,0,.7), 0 0 0 3px #6b4a26, 0 0 0 6px #2c1e10;
+  background: #c99a5b;
+}
+#board:active { cursor: grabbing; }
+#banner {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  background: rgba(20, 12, 5, .45); border-radius: 22px; z-index: 3;
+}
+#banner .card {
+  background: linear-gradient(180deg, #2e2013, #20150a);
+  border: 2px solid #c9973f; border-radius: 18px;
+  padding: 30px 44px; text-align: center; max-width: 560px;
+  box-shadow: 0 24px 60px rgba(0,0,0,.65);
+}
+#banner h2 { margin: 0 0 6px; font-size: 44px; letter-spacing: 2px; color: #ffd98a; }
+#banner p { margin: 6px 0; font-size: 19px; color: #f3e5c8; }
+#banner .stars { font-size: 46px; letter-spacing: 10px; color: #ffcf5e; margin: 8px 0; }
+#banner button, #buttons button {
+  font-family: inherit; font-weight: bold; letter-spacing: 1px;
+  background: linear-gradient(180deg, #e8b45a, #c98a2e); color: #2a1a08;
+  border: 2px solid #8a5f1e; border-radius: 12px; padding: 12px 22px;
+  font-size: 17px; cursor: pointer; margin: 8px 4px 0;
+}
+#banner button:hover, #buttons button:hover { filter: brightness(1.08); }
+#banner .ghost { background: transparent; color: #ffd98a; border-color: #c9973f; }
+#banner .level-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 14px; }
+#banner .level-grid button { margin: 0; padding: 14px 6px; font-size: 16px; }
+#banner .level-grid small { display: block; font-weight: normal; font-size: 12px; margin-top: 3px; }
+#panel {
+  width: 340px; padding: 20px 22px; border-radius: 22px;
+  background: linear-gradient(180deg, #2b1d10, #1d1309);
+  border: 2px solid #6b4a26;
+  box-shadow: 0 34px 90px rgba(0,0,0,.6);
+  display: flex; flex-direction: column;
+}
+#panel h1 { margin: 0; font-size: 33px; letter-spacing: 2px; color: #ffd98a; text-align: center; }
+.tag { margin: 2px 0 10px; text-align: center; font-style: italic; color: #d9c39a; font-size: 17px; }
+#level-name { margin: 0 0 12px; text-align: center; font-size: 19px; color: #fff3d6; }
+#stats { display: flex; gap: 10px; }
+.stat {
+  flex: 1; text-align: center; padding: 8px 2px 10px; border-radius: 14px;
+  background: #170f07; border: 1.5px solid #6b4a26;
+}
+.stat span { display: block; font-size: 12px; letter-spacing: 2px; color: #c9a86a; }
+.stat strong { font-size: 27px; color: #fff3d6; font-variant-numeric: tabular-nums; }
+#stat-stars { color: #ffcf5e; }
+#map-head {
+  display: flex; justify-content: space-between; margin: 16px 2px 6px;
+  font-size: 14px; letter-spacing: 1.5px; color: #e8d3a8;
+}
+.gate-key { color: #57e6c9; }
+#map-bar { height: 10px; border-radius: 6px; background: #170f07; border: 1px solid #6b4a26; overflow: hidden; }
+#map-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #57e6c9, #2fbfa4); transition: width .25s; }
+#minimap {
+  width: 238px; aspect-ratio: 1; margin: 10px auto 0; display: block; border-radius: 14px;
+  background: #120b05; border: 1.5px solid #6b4a26;
+}
+#legend { list-style: none; margin: 12px 2px 0; padding: 0; font-size: 15px; line-height: 1.55; color: #e8d3a8; }
+#legend b { color: #fff3d6; }
+#buttons { display: flex; gap: 8px; margin-top: auto; padding-top: 14px; }
+#buttons button { flex: 1; margin: 0; padding: 11px 2px; font-size: 14.5px; }
+#par-line { margin: 10px 0 0; text-align: center; font-size: 14.5px; color: #c9a86a; min-height: 18px; }
