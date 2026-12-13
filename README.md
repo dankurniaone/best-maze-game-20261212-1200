@@ -1,59 +1,51 @@
-# Floodline
+# TURNVAULT
 
-[![make.fun bounty](https://make.fun/badge/best-maze-game-20261212-1200.svg)](https://make.fun/competitions/best-maze-game-20261212-1200)
-[![rank](https://make.fun/badge/best-maze-game-20261212-1200/dankurniaone/best-maze-game-20261212-1200/rank.svg)](https://make.fun/competitions/best-maze-game-20261212-1200/leaderboard)
-[![reward](https://make.fun/badge/best-maze-game-20261212-1200/dankurniaone/best-maze-game-20261212-1200/reward.svg)](https://make.fun/competitions/best-maze-game-20261212-1200/leaderboard)
+[![make.fun bounty](https://make.fun/badge/best-maze-game-20261212-1200.svg)](https://make.fun/bounty/best-maze-game-20261212-1200)
+[![rank](https://make.fun/badge/best-maze-game-20261212-1200/dankurniaone/best-maze-game-20261212-1200/rank.svg)](https://make.fun/bounty/best-maze-game-20261212-1200)
+[![reward](https://make.fun/badge/best-maze-game-20261212-1200/dankurniaone/best-maze-game-20261212-1200/reward.svg)](https://make.fun/bounty/best-maze-game-20261212-1200)
 
-My entry for the make.fun bounty [Make the best maze game](https://make.fun/competitions/best-maze-game-20261212-1200).
+My entry for the make.fun bounty [Make the best maze game](https://make.fun/bounty/best-maze-game-20261212-1200).
 
-Floodline is a maze race against rising water. You are the keeper of a
-flooded vault, in a brass diving helmet, and the tide comes in from the
-bottom of the maze whether you are ready or not. The gold door is at the
-top. Between you and it sits a barred gate, and the brass key that opens
-it is never on the safe route.
+Six vaults. Gravity points whichever way you tell it to. Press Q or E and
+the whole maze turns a quarter circle, so the ceiling you were staring at
+becomes the floor under your feet. Every vault hides a brass key and a
+golden exit door. Some have crates that fall the way gravity points, and
+pressure plates that hold a portcullis open while something heavy sits on
+them. Spikes bite from whichever side is down, and landing on them costs
+five seconds and sends you back to the start of the vault. Three teal
+sigils hide in each vault if you want the better grade at the end.
 
-Six vaults, each one bigger, with a faster tide. Sluice cranks drain the
-water back down when it gets to your chin, then need time before they
-turn again. A lantern halfway up sets your checkpoint. Three pearls hide
-in the far dead ends of every vault. Under water you move at half speed
-and your air runs out in about four seconds, so a wrong turn down low
-costs breath, then five seconds, then a trip back to the lantern.
+The map on the right fills in as you walk. The run is timed, and your
+gravity turns, falls, sigils and distance are all counted on the finish
+screen.
 
-The side panel counts the run as it happens: time, steps, pearls, air,
-and a map that fills in as you chart new corridors, tide line and all.
-Beat par with every pearl and the vault gives you three stars. Best
-times stick around between visits.
+## Controls
 
-## Play
+- A / D: walk along the current floor
+- W / Space: jump
+- Q / E: turn gravity 90 degrees (clicking the left or right side works too)
+- R: restart the vault
+- M: mute
 
-You need Node 22. No install step, no dependencies.
+## Run it
 
-```sh
+Static files, no build step, no network. Serve the `game/` folder with any
+static server, or from this repo:
+
+```
 node serve.ts
 ```
 
-Then open http://localhost:8080 in a desktop browser. The game itself is
-plain static files under `game/` and makes no network requests, so any
-static file server works too.
+Then open the printed address in a desktop browser.
 
-Controls: arrows or WASD to run, click a corridor to route there, Shift
-to sprint on dry stone, R to restart, M for sound. The sound is
-synthesised in the browser, tide hush, splashes, and the sluice groan.
+## Layout
 
-## How it is built
+- `game/index.html` and `game/src/` hold the game: `levels.js` has the six
+  vaults, `engine.js` the physics, `render.js` the canvas drawing,
+  `audio.js` the sound, `main.js` the input and loop.
+- `tools/selftest.mjs` checks every vault is solvable and runs random-input
+  autopilots through the engine.
+- `main.ts` hands the game in: it copies `game/` and `screenshots/` to the
+  output folder and writes the dossier.
 
-- `game/src/levels.js` carves each vault from a seed, braids in loops,
-  and places the gate on a true choke point with the key on the near side.
-- `game/src/engine.js` runs the keeper, the tide, air, cranks, and the
-  charting map. No DOM in there, so the self-test drives it headlessly.
-- `game/src/render.js` draws the vault and the map on canvas.
-- `game/src/audio.js` synthesises every sound. No audio files.
-- `game/src/main.js` wires input, the frame loop, the HUD, and overlays.
-- `tools/selftest.mjs` sends an autopilot keeper through all six vaults.
-  It has to fetch the key, open the gate, use the cranks, and get out
-  without drowning.
-- `tools/shots.py` renders the screenshots with headless Chrome from the
-  game's own `?shot=` poses.
-
-`main.ts` hands the entry in: it copies `game/` and `screenshots/` to
-`/output` and writes the dossier with the vendored make.fun library.
+MIT licensed. See `LICENSE`.

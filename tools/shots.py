@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render Floodline screenshots with headless Chrome: real renders of the
+"""Render TURNVAULT screenshots with headless Chrome: real renders of the
 game's own code via its ?shot= poses, saved as JPEGs under the 256 KiB
 gate. Run with a python that has Pillow."""
 import functools
@@ -16,7 +16,7 @@ CHROME = os.path.expanduser(
     "chrome-headless-shell-linux64/chrome-headless-shell")
 SHOTS = [
     ("1-cover.jpg", "cover"),
-    ("2-drain.jpg", "drain"),
+    ("2-plate.jpg", "plate"),
     ("3-deep.jpg", "deep"),
     ("4-win.jpg", "win"),
 ]

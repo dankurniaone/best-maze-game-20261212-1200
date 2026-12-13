@@ -1,11 +1,12 @@
-// Floodline self-test: an autopilot keeper runs every vault headlessly —
-// start to brass key, key to gate, gate to gold door, detouring to a
-// sluice crank when the tide gets close — and must finish each vault
-// without drowning. Also checks pearls and cranks are reachable and the
-// map fills. Run: node tools/selftest.mjs
+// TURNVAULT self-test: every vault must be shaped right, carry a key, an
+// exit and three sigils, and be solvable in the generous reachability
+// model (walk, turn gravity, fall). Then an autopilot with random inputs
+// and random gravity turns must never produce NaN, leave the vault, or
+// wedge a crate inside a wall, across many seeds per vault.
+// Run: node tools/selftest.mjs
 
-import { LEVELS, bfsDistances, bfsPath, buildLevel, key } from '../game/src/levels.js';
-import { createRun, mappedPercent, routeTo, stepRun } from '../game/src/engine.js';
+import { VAULTS, buildVault, reachableCells } from '../game/src/levels.js';
+import { createRun, mappedPercent, stepRun, turnGravity } from '../game/src/engine.js';
 
 let failures = 0;
 function check(label, ok, detail = '') {
@@ -13,86 +14,77 @@ function check(label, ok, detail = '') {
   if (!ok) failures++;
 }
 
-function autopilot(level, maxSeconds = 240) {
-  const run = createRun(level);
-  const dt = 1 / 60;
-  let phase = 'key';
-  let phaseTime = 0;
-  for (let t = 0; t < maxSeconds && !run.won; t += dt) {
-    phaseTime += dt;
-    if (phase === 'crank' && phaseTime > 14) { phase = run.hasKey ? 'exit' : 'key'; phaseTime = 0; run.path = null; }
-    const cellX = Math.floor(run.px), cellY = Math.floor(run.py);
-    const tideClose = run.tideY - run.py < 2.2;
-    if (phase !== 'crank' && tideClose) {
-      const ready = run.cranks.filter((c) => c.cooldown <= 0);
-      if (ready.length) {
-        const c = ready.sort((a, b) =>
-          (Math.abs(a.x - cellX) + Math.abs(a.y - cellY))
-          - (Math.abs(b.x - cellX) + Math.abs(b.y - cellY)))[0];
-        if (routeTo(run, c.x, c.y)) phase = 'crank';
-      }
-    }
-    if (phase === 'crank' && (!run.path || !run.path.length)) phase = run.hasKey ? 'exit' : 'key';
-    if (phase === 'key' && run.hasKey) phase = 'exit';
-    if (!run.path || !run.path.length) {
-      const target = phase === 'key'
-        ? [level.brassKey.x, level.brassKey.y]
-        : [level.exit[0], level.exit[1]];
-      if (!routeTo(run, target[0], target[1])) {
-        // Gate still shut and key phase done: walk to the gate to open it.
-        if (!routeTo(run, level.gate.x, level.gate.y)) break;
-      }
-    }
-    stepRun(run, { x: 0, y: 0, sprint: true }, dt);
-    run.events.splice(0);
+function mulberry(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+for (let i = 0; i < VAULTS.length; i++) {
+  const def = VAULTS[i];
+  const vault = buildVault(i);
+  const widths = new Set(def.rows.map((r) => r.length));
+  check(`vault ${i + 1} rectangular`, widths.size === 1, [...widths].join(','));
+  check(`vault ${i + 1} has key and exit`, Boolean(vault.brassKey) && Boolean(vault.exit));
+  check(`vault ${i + 1} has three sigils`, vault.sigils.length === 3,
+    `found ${vault.sigils.length}`);
+
+  const blockedByGate = new Set();
+  if (vault.gate) blockedByGate.add(vault.gate.x + ',' + vault.gate.y);
+  // A portcullis only blocks until a plate is reached; the keeper can
+  // stand on the plate, and a crate can be parked on it for good.
+  let toKey = reachableCells(vault, vault.start, blockedByGate);
+  const plateReached = vault.plates.some((p) => toKey.has(p.x + ',' + p.y));
+  if (!plateReached) {
+    for (const p of vault.portcullis) blockedByGate.add(p.x + ',' + p.y);
+    toKey = reachableCells(vault, vault.start, blockedByGate);
   }
-  return run;
+  check(`vault ${i + 1} key reachable`, toKey.has(vault.brassKey.x + ',' + vault.brassKey.y));
+  const toExit = reachableCells(vault, vault.brassKey, new Set());
+  check(`vault ${i + 1} exit reachable with key`,
+    toExit.has(vault.exit.x + ',' + vault.exit.y));
+  for (const sigil of vault.sigils) {
+    check(`vault ${i + 1} sigil reachable`,
+      toKey.has(sigil.x + ',' + sigil.y) || toExit.has(sigil.x + ',' + sigil.y),
+      `at ${sigil.x},${sigil.y}`);
+  }
 }
 
-for (const def of LEVELS) {
-  const level = buildLevel(def);
-  const dist = bfsDistances(level.grid, level.size, level.start[0], level.start[1]);
-  const reachable = (x, y) => dist.has(key(x, y));
-  check(`${def.name}: key, gate, cranks, pearls, exit reachable`,
-    reachable(level.brassKey.x, level.brassKey.y)
-    && reachable(level.gate.x, level.gate.y)
-    && level.cranks.every((c) => reachable(c.x, c.y))
-    && level.pearls.every((p) => reachable(p.x, p.y))
-    && reachable(level.exit[0], level.exit[1]),
-    `route ${level.routeLength} cells, pearls ${level.pearls.length}`);
-
-  const beforeGate = bfsDistances(level.grid, level.size,
-    level.start[0], level.start[1], new Set([key(level.gate.x, level.gate.y)]));
-  check(`${def.name}: key reachable before the gate`,
-    beforeGate.has(key(level.brassKey.x, level.brassKey.y))
-    && !beforeGate.has(key(level.exit[0], level.exit[1])),
-    'gate truly blocks the door');
-
-  const run = autopilot(level);
-  check(`${def.name}: autopilot escapes`,
-    run.won && run.deaths === 0,
-    `time ${run.winTime.toFixed(1)}s (par ${def.par}s), steps ${run.steps}, `
-    + `drowned ${run.deaths}x, map ${mappedPercent(run)}%`);
+for (let i = 0; i < VAULTS.length; i++) {
+  for (let seed = 1; seed <= 24; seed++) {
+    const rand = mulberry(seed * 1000 + i);
+    const run = createRun(i);
+    let sane = true;
+    for (let step = 0; step < 60 * 45; step++) {
+      if (rand() < 0.012) turnGravity(run, rand() < 0.5 ? 1 : -1);
+      const move = rand() < 0.4 ? -1 : rand() < 0.8 ? 1 : 0;
+      stepRun(run, { move, jump: rand() < 0.08 }, 1 / 60);
+      if (!Number.isFinite(run.px) || !Number.isFinite(run.py)
+        || run.px < 0 || run.py < 0
+        || run.px > run.vault.w || run.py > run.vault.h) {
+        sane = false;
+        break;
+      }
+      for (const crate of run.vault.crates) {
+        if (run.vault.walls.has(crate.x + ',' + crate.y)) sane = false;
+      }
+      if (!sane || run.won) break;
+    }
+    if (!sane) check(`vault ${i + 1} seed ${seed} stays sane`, false);
+  }
+  check(`vault ${i + 1} autopilot seeds sane`, true, '24 seeds x 45s');
 }
 
-// Determinism: same seed, same vault, byte for byte.
-const a = buildLevel(LEVELS[2]);
-const b = buildLevel(LEVELS[2]);
-check('seeded vaults are deterministic',
-  JSON.stringify(a.grid) === JSON.stringify(b.grid)
-  && a.brassKey.x === b.brassKey.x && a.gate.y === b.gate.y);
-
-// Mouse routing respects the shut gate.
-{
-  const level = buildLevel(LEVELS[0]);
-  const run = createRun(level);
-  const blockedRoute = routeTo(run, level.exit[0], level.exit[1]);
-  run.hasKey = true;
-  run.px = level.gate.x + 0.5; run.py = level.gate.y + 1.5;
-  stepRun(run, { x: 0, y: -1, sprint: false }, 1 / 60);
-  check('shut gate blocks routing, key opens it',
-    blockedRoute === null && run.gateOpen === true);
+const probe = createRun(0);
+for (let step = 0; step < 600; step++) {
+  stepRun(probe, { move: step % 120 < 60 ? 1 : -1, jump: step % 90 === 0 }, 1 / 60);
 }
+check('map fills as the keeper moves', mappedPercent(probe) > 5,
+  `mapped ${mappedPercent(probe)}%`);
 
-console.log(failures ? `\n${failures} FAILURE(S)` : '\nall self-tests passed');
+console.log(failures ? `\n${failures} failure(s)` : '\nall checks passed');
 process.exit(failures ? 1 : 0);

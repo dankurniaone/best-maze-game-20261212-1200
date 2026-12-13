@@ -1,46 +1,16 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Floodline — outrun the rising tide</title>
+<title>TURNVAULT — a maze where gravity turns</title>
 <link rel="stylesheet" href="src/style.css">
 </head>
 <body>
 <main id="stage">
-  <section id="board-wrap">
-    <canvas id="board" width="760" height="760" aria-label="Floodline maze vault"></canvas>
-    <div id="banner" hidden></div>
-    <div id="toast" hidden></div>
-  </section>
-  <aside id="panel">
-    <h1>FLOODLINE</h1>
-    <p class="tag">The tide is rising. Reach the gold door.</p>
-    <p id="level-name">Vault 1 · First Tide</p>
-    <div id="stats">
-      <div class="stat"><span>TIME</span><strong id="stat-time">0:00.0</strong></div>
-      <div class="stat"><span>STEPS</span><strong id="stat-steps">0</strong></div>
-      <div class="stat"><span>PEARLS</span><strong id="stat-pearls">0/3</strong></div>
-    </div>
-    <div id="air-head"><span id="air-label">AIR</span><span id="key-label">key: not yet</span></div>
-    <div id="air-bar"><div id="air-fill"></div></div>
-    <div id="map-head"><span id="map-label">MAP 0% CHARTED</span><span class="exit-key">★ gold door</span></div>
-    <div id="map-bar"><div id="map-fill"></div></div>
-    <canvas id="minimap" width="300" height="300" aria-label="Map that fills as you run"></canvas>
-    <ul id="legend">
-      <li><b>Arrows / WASD</b> run · <b>click</b> a corridor to route there</li>
-      <li><b>Shift</b> sprint on dry stone</li>
-      <li>⚙ sluice cranks drain the tide back down</li>
-      <li>🗝 the brass key opens the barred gate</li>
-      <li>Under water your air runs out — wrong turns cost breath</li>
-    </ul>
-    <div id="buttons">
-      <button id="btn-restart" type="button">RESTART</button>
-      <button id="btn-levels" type="button">VAULTS</button>
-      <button id="btn-sound" type="button">SOUND ON</button>
-    </div>
-    <p id="par-line"></p>
-  </aside>
+  <canvas id="game" width="1280" height="800"></canvas>
+  <p id="fallback">TURNVAULT needs JavaScript and a keyboard. A/D walk, W or Space jump,
+  Q/E turn gravity, R restart the vault, M mute.</p>
 </main>
 <script type="module" src="src/main.js"></script>
 </body>

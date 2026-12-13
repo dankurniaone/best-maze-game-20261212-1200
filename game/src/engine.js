@@ -1,217 +1,309 @@
-// Floodline engine: movement, the rising tide, keys, gates, sluice
-// cranks, air, checkpoints and the map that fills as you run. No DOM in
-// here, so tools/selftest.mjs can drive the same code headlessly.
+// TURNVAULT engine: continuous player physics under a gravity vector the
+// player can turn in quarter steps, grid-snapped falling crates, pressure
+// plates holding a portcullis, spikes that cost time, and a map that
+// fills in around wherever the keeper has actually been.
 
-import { bfsPath, isWall, key } from './levels.js';
+import { GRAVITY, buildVault } from './levels.js';
 
-export const PLAYER_SPEED = 4.7;      // cells per second, dry
-export const SWIM_FACTOR = 0.52;      // wading through the tide
-export const AIR_SECONDS = 4.2;       // breath while submerged
-export const CRANK_DRAIN = 3.2;       // cells of tide one crank lets out
-export const CRANK_COOLDOWN = 18;     // seconds before a crank turns again
-export const DROWN_PENALTY = 5;       // seconds added when the tide wins
+export const PLAYER_R = 0.32;
+const GRAV_ACCEL = 24;
+const MOVE_SPEED = 5.6;
+const JUMP_SPEED = 9.2;
+const CRATE_STEP = 0.09; // seconds per cell while a crate falls
 
-export function createRun(level) {
-  const run = {
-    level,
-    px: level.start[0] + 0.5,
-    py: level.start[1] + 0.5,
-    vx: 0, vy: 0,
+export function createRun(vaultIndex, totals) {
+  const vault = buildVault(vaultIndex);
+  return {
+    vault,
+    totals: totals || { time: 0, flips: 0, falls: 0, sigils: 0, distance: 0 },
+    px: vault.start.x + 0.5,
+    py: vault.start.y + 0.5,
+    vx: 0,
+    vy: 0,
+    gdir: 0,
+    angle: 0, // rendered world rotation, eases toward -gdir * PI/2
+    grounded: false,
     facing: 1,
-    moving: false,
-    time: 0,
-    steps: 0,
-    lastCell: key(level.start[0], level.start[1]),
-    tideY: level.size + 0.6,          // water surface, in cell units
-    tideHold: 0,                      // seconds the tide pauses after a crank
-    air: AIR_SECONDS,
-    submerged: false,
     hasKey: false,
     gateOpen: false,
-    gateAnim: 0,
-    pearlsTaken: new Set(),
-    cranks: level.cranks.map((c) => ({ ...c, cooldown: 0, spin: 0 })),
-    checkpoint: { x: level.start[0], y: level.start[1], lit: false },
-    deaths: 0,
+    platePressed: false,
     visited: new Set(),
-    floorCells: 0,
+    time: 0,
+    flips: 0,
+    falls: 0,
+    sigils: 0,
+    distance: 0,
     won: false,
-    winTime: 0,
-    path: null,                       // mouse route, list of cells
+    deadFlash: 0,
+    crateTimer: 0,
     events: [],
-    shake: 0,
   };
-  for (let y = 0; y < level.size; y++)
-    for (let x = 0; x < level.size; x++)
-      if (!isWall(level, x, y)) run.floorCells++;
-  revealAround(run);
-  return run;
 }
 
-function revealAround(run) {
-  const cx = Math.floor(run.px), cy = Math.floor(run.py);
-  for (let y = cy - 2; y <= cy + 2; y++)
-    for (let x = cx - 2; x <= cx + 2; x++) {
-      if (x < 0 || y < 0 || x >= run.level.size || y >= run.level.size) continue;
-      if (Math.abs(x - cx) + Math.abs(y - cy) <= 3) run.visited.add(key(x, y));
+export function cellKey(x, y) { return x + ',' + y; }
+
+export function isSolid(run, x, y) {
+  const v = run.vault;
+  if (x < 0 || y < 0 || x >= v.w || y >= v.h) return true;
+  if (v.walls.has(cellKey(x, y))) return true;
+  if (v.gate && !run.gateOpen && v.gate.x === x && v.gate.y === y) return true;
+  if (!run.platePressed && v.portcullis.some((p) => p.x === x && p.y === y)) return true;
+  if (v.crates.some((c) => c.x === x && c.y === y)) return true;
+  return false;
+}
+
+function solidForCrate(run, x, y, self) {
+  const v = run.vault;
+  if (x < 0 || y < 0 || x >= v.w || y >= v.h) return true;
+  if (v.walls.has(cellKey(x, y))) return true;
+  if (v.gate && !run.gateOpen && v.gate.x === x && v.gate.y === y) return true;
+  if (!run.platePressed && v.portcullis.some((p) => p.x === x && p.y === y)) return true;
+  if (v.crates.some((c) => c !== self && c.x === x && c.y === y)) return true;
+  if (Math.floor(run.px) === x && Math.floor(run.py) === y) return true;
+  return false;
+}
+
+export function turnGravity(run, dir) {
+  run.gdir = (run.gdir + dir + 4) % 4;
+  run.flips++;
+  run.totals.flips++;
+  run.events.push({ type: 'turn', dir });
+}
+
+function moveAxis(run, dx, dy) {
+  run.px += dx;
+  run.py += dy;
+  const r = PLAYER_R;
+  const x0 = Math.floor(run.px - r);
+  const x1 = Math.floor(run.px + r);
+  const y0 = Math.floor(run.py - r);
+  const y1 = Math.floor(run.py + r);
+  for (let cy = y0; cy <= y1; cy++) {
+    for (let cx = x0; cx <= x1; cx++) {
+      if (!isSolid(run, cx, cy)) continue;
+      const nearX = Math.max(cx, Math.min(run.px, cx + 1));
+      const nearY = Math.max(cy, Math.min(run.py, cy + 1));
+      const ddx = run.px - nearX;
+      const ddy = run.py - nearY;
+      if (ddx * ddx + ddy * ddy >= r * r) continue;
+      if (dx > 0) run.px = cx - r - 0.001;
+      else if (dx < 0) run.px = cx + 1 + r + 0.001;
+      if (dy > 0) run.py = cy - r - 0.001;
+      else if (dy < 0) run.py = cy + 1 + r + 0.001;
+      if (dx !== 0) run.vx = 0;
+      if (dy !== 0) run.vy = 0;
     }
+  }
+}
+
+function tryPushCrate(run, dirX, dirY) {
+  const cellX = Math.floor(run.px + dirX * (PLAYER_R + 0.1));
+  const cellY = Math.floor(run.py + dirY * (PLAYER_R + 0.1));
+  const crate = run.vault.crates.find((c) => c.x === cellX && c.y === cellY);
+  if (!crate) return;
+  const nx = crate.x + dirX;
+  const ny = crate.y + dirY;
+  if (solidForCrate(run, nx, ny, crate)) return;
+  if (Math.floor(run.px) === nx && Math.floor(run.py) === ny) return;
+  crate.x = nx;
+  crate.y = ny;
+  run.events.push({ type: 'push' });
+}
+
+function stepCrates(run, dt) {
+  run.crateTimer -= dt;
+  if (run.crateTimer > 0) return;
+  run.crateTimer = CRATE_STEP;
+  const g = GRAVITY[run.gdir];
+  for (const crate of run.vault.crates) {
+    const nx = crate.x + g.x;
+    const ny = crate.y + g.y;
+    if (!solidForCrate(run, nx, ny, crate)) {
+      crate.x = nx;
+      crate.y = ny;
+      run.events.push({ type: 'cratefall' });
+    }
+  }
+}
+
+function updatePlate(run) {
+  const v = run.vault;
+  const pcx = Math.floor(run.px);
+  const pcy = Math.floor(run.py);
+  const was = run.platePressed;
+  run.platePressed = v.plates.some((p) =>
+    (p.x === pcx && p.y === pcy)
+    || v.crates.some((c) => c.x === p.x && c.y === p.y));
+  if (run.platePressed && !was) run.events.push({ type: 'plate' });
+  if (!run.platePressed && was) run.events.push({ type: 'plateoff' });
+}
+
+function markVisited(run) {
+  const v = run.vault;
+  const cx = Math.floor(run.px);
+  const cy = Math.floor(run.py);
+  for (let y = cy - 2; y <= cy + 2; y++) {
+    for (let x = cx - 2; x <= cx + 2; x++) {
+      if (x < 0 || y < 0 || x >= v.w || y >= v.h) continue;
+      if ((x - cx) * (x - cx) + (y - cy) * (y - cy) <= 6) {
+        run.visited.add(cellKey(x, y));
+      }
+    }
+  }
 }
 
 export function mappedPercent(run) {
+  const v = run.vault;
+  let open = 0;
   let seen = 0;
-  for (const k of run.visited) {
-    const x = k % 64, y = Math.floor(k / 64);
-    if (!isWall(run.level, x, y)) seen++;
+  for (let y = 0; y < v.h; y++) {
+    for (let x = 0; x < v.w; x++) {
+      if (v.walls.has(cellKey(x, y))) continue;
+      open++;
+      if (run.visited.has(cellKey(x, y))) seen++;
+    }
   }
-  return Math.min(100, Math.round((seen / run.floorCells) * 100));
+  return open ? Math.round((seen / open) * 100) : 0;
 }
 
-function solidAt(run, x, y) {
-  if (isWall(run.level, x, y)) return true;
-  const g = run.level.gate;
-  return !run.gateOpen && x === g.x && y === g.y;
+function die(run) {
+  run.falls++;
+  run.totals.falls++;
+  run.time += 5;
+  run.totals.time += 5;
+  run.deadFlash = 0.45;
+  run.px = run.vault.start.x + 0.5;
+  run.py = run.vault.start.y + 0.5;
+  run.vx = 0;
+  run.vy = 0;
+  run.events.push({ type: 'die' });
 }
 
-// Circle against the wall grid, resolved one axis at a time so the keeper
-// slides along corridors instead of sticking to corners.
-function moveAxis(run, dx, dy) {
-  const r = 0.31;
-  run.px += dx;
-  let minX = Math.floor(run.px - r), maxX = Math.floor(run.px + r);
-  let minY = Math.floor(run.py - r), maxY = Math.floor(run.py + r);
-  for (let y = minY; y <= maxY; y++) for (let x = minX; x <= maxX; x++) {
-    if (!solidAt(run, x, y)) continue;
-    if (dx > 0) run.px = Math.min(run.px, x - r - 0.001);
-    else if (dx < 0) run.px = Math.max(run.px, x + 1 + r + 0.001);
-  }
-  run.py += dy;
-  minX = Math.floor(run.px - r); maxX = Math.floor(run.px + r);
-  minY = Math.floor(run.py - r); maxY = Math.floor(run.py + r);
-  for (let y = minY; y <= maxY; y++) for (let x = minX; x <= maxX; x++) {
-    if (!solidAt(run, x, y)) continue;
-    if (dy > 0) run.py = Math.min(run.py, y - r - 0.001);
-    else if (dy < 0) run.py = Math.max(run.py, y + 1 + r + 0.001);
-  }
-}
-
-export function routeTo(run, tx, ty) {
-  const blocked = new Set();
-  const gateIsTarget = tx === run.level.gate.x && ty === run.level.gate.y;
-  if (!run.gateOpen && !gateIsTarget) blocked.add(key(run.level.gate.x, run.level.gate.y));
-  const path = bfsPath(run.level.grid, run.level.size,
-    Math.floor(run.px), Math.floor(run.py), tx, ty, blocked);
-  run.path = path && path.length > 1 ? path.slice(1) : null;
-  return run.path;
-}
-
-function emit(run, type, x, y) { run.events.push({ type, x, y, at: run.time }); }
-
-function drown(run) {
-  run.deaths++;
-  run.time += DROWN_PENALTY;
-  run.px = run.checkpoint.x + 0.5;
-  run.py = run.checkpoint.y + 0.5;
-  run.air = AIR_SECONDS;
-  run.path = null;
-  run.shake = 0.45;
-  // The tide drops back below the checkpoint so the retry is fair.
-  run.tideY = Math.max(run.tideY, run.checkpoint.y + 2.6);
-  emit(run, 'drown', run.px, run.py);
-}
-
-// input: {x, y} desired direction (keyboard), sprint boolean.
-// With no keyboard input, the keeper follows run.path (mouse route).
+// input: { move: -1|0|1 along the floor, jump: bool }
 export function stepRun(run, input, dt) {
   if (run.won) return;
-  const level = run.level;
   run.time += dt;
+  run.totals.time += dt;
+  if (run.deadFlash > 0) run.deadFlash -= dt;
+  const g = GRAVITY[run.gdir];
+  const perp = { x: -g.y, y: g.x }; // "right" along the current floor
 
-  // --- tide -------------------------------------------------------------
-  if (run.tideHold > 0) run.tideHold -= dt;
-  else run.tideY -= level.def.tide * dt;
-  run.submerged = run.py > run.tideY + 0.15;
-  if (run.submerged) {
-    run.air -= dt;
-    if (run.air <= 0) { drown(run); return; }
-  } else {
-    run.air = Math.min(AIR_SECONDS, run.air + dt * 2.2);
+  // ease the rendered rotation toward the gravity quarter-turn
+  const target = -run.gdir * Math.PI / 2;
+  let diff = target - run.angle;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  run.angle += diff * Math.min(1, dt * 7);
+
+  const along = run.vx * perp.x + run.vy * perp.y;
+  const want = input.move * MOVE_SPEED;
+  const accel = run.grounded ? 40 : 22;
+  const next = along + Math.max(-accel * dt, Math.min(accel * dt, want - along));
+  run.vx += perp.x * (next - along);
+  run.vy += perp.y * (next - along);
+  if (input.move !== 0) run.facing = input.move;
+
+  run.vx += g.x * GRAV_ACCEL * dt;
+  run.vy += g.y * GRAV_ACCEL * dt;
+  const fallSpeed = run.vx * g.x + run.vy * g.y;
+  if (fallSpeed > 13) {
+    run.vx -= g.x * (fallSpeed - 13);
+    run.vy -= g.y * (fallSpeed - 13);
   }
-  for (const c of run.cranks) {
-    if (c.cooldown > 0) c.cooldown -= dt;
-    if (c.spin > 0) c.spin = Math.max(0, c.spin - dt * 1.4);
+
+  if (input.jump && run.grounded) {
+    run.vx -= g.x * JUMP_SPEED;
+    run.vy -= g.y * JUMP_SPEED;
+    run.grounded = false;
+    run.events.push({ type: 'jump' });
   }
-  if (run.gateOpen && run.gateAnim < 1) run.gateAnim = Math.min(1, run.gateAnim + dt * 1.6);
-  if (run.shake > 0) run.shake = Math.max(0, run.shake - dt);
 
-  // --- movement ---------------------------------------------------------
-  let dx = input.x, dy = input.y;
-  if ((dx || dy)) run.path = null;
-  else if (run.path && run.path.length) {
-    const [tx, ty] = run.path[0];
-    const wx = tx + 0.5 - run.px, wy = ty + 0.5 - run.py;
-    if (Math.hypot(wx, wy) < 0.14) run.path.shift();
-    else { dx = wx; dy = wy; }
+  if (input.move !== 0 && run.grounded) {
+    tryPushCrate(run, perp.x * input.move, perp.y * input.move);
   }
-  const len = Math.hypot(dx, dy);
-  run.moving = len > 0.01;
-  if (run.moving) {
-    let speed = PLAYER_SPEED * (run.submerged ? SWIM_FACTOR : 1);
-    if (input.sprint && !run.submerged) speed *= 1.38;
-    run.vx = (dx / len) * speed;
-    run.vy = (dy / len) * speed;
-    if (Math.abs(dx) > 0.1) run.facing = dx > 0 ? 1 : -1;
-    moveAxis(run, run.vx * dt, run.vy * dt);
-  } else { run.vx = 0; run.vy = 0; }
 
-  const cellX = Math.floor(run.px), cellY = Math.floor(run.py);
-  const cellKey = key(cellX, cellY);
-  if (cellKey !== run.lastCell) { run.steps++; run.lastCell = cellKey; }
-  revealAround(run);
+  const beforeX = run.px;
+  const beforeY = run.py;
+  moveAxis(run, run.vx * dt, 0);
+  moveAxis(run, 0, run.vy * dt);
+  const travelled = Math.hypot(run.px - beforeX, run.py - beforeY);
+  run.distance += travelled;
+  run.totals.distance += travelled;
 
-  // --- pickups and machinery -------------------------------------------
-  const near = (cx, cy, d = 0.62) => Math.hypot(run.px - (cx + 0.5), run.py - (cy + 0.5)) < d;
+  // grounded: something solid a hair further along gravity
+  const probeX = Math.floor(run.px + g.x * (PLAYER_R + 0.06));
+  const probeY = Math.floor(run.py + g.y * (PLAYER_R + 0.06));
+  const sideA = isSolid(run,
+    Math.floor(run.px + g.x * (PLAYER_R + 0.06) + perp.x * 0.2),
+    Math.floor(run.py + g.y * (PLAYER_R + 0.06) + perp.y * 0.2));
+  const sideB = isSolid(run,
+    Math.floor(run.px + g.x * (PLAYER_R + 0.06) - perp.x * 0.2),
+    Math.floor(run.py + g.y * (PLAYER_R + 0.06) - perp.y * 0.2));
+  run.grounded = isSolid(run, probeX, probeY) || sideA || sideB;
 
-  if (!run.hasKey && near(level.brassKey.x, level.brassKey.y)) {
+  stepCrates(run, dt);
+  for (const crate of run.vault.crates) {
+    crate.fx += (crate.x - crate.fx) * Math.min(1, dt * 14);
+    crate.fy += (crate.y - crate.fy) * Math.min(1, dt * 14);
+  }
+  updatePlate(run);
+  markVisited(run);
+
+  const cellX = Math.floor(run.px);
+  const cellY = Math.floor(run.py);
+  const v = run.vault;
+
+  if (v.spikes.has(cellKey(cellX, cellY))) {
+    const cx = cellX + 0.5;
+    const cy = cellY + 0.5;
+    if (Math.abs(run.px - cx) < 0.34 && Math.abs(run.py - cy) < 0.34) {
+      die(run);
+      return;
+    }
+  }
+
+  if (!run.hasKey && v.brassKey
+    && Math.abs(run.px - (v.brassKey.x + 0.5)) < 0.55
+    && Math.abs(run.py - (v.brassKey.y + 0.5)) < 0.55) {
     run.hasKey = true;
-    emit(run, 'key', run.px, run.py);
+    run.events.push({ type: 'key' });
   }
-  if (run.hasKey && !run.gateOpen && near(level.gate.x, level.gate.y, 1.05)) {
+
+  if (run.hasKey && !run.gateOpen && v.gate
+    && Math.abs(cellX - v.gate.x) + Math.abs(cellY - v.gate.y) <= 1) {
     run.gateOpen = true;
-    run.shake = Math.max(run.shake, 0.18);
-    emit(run, 'gate', level.gate.x + 0.5, level.gate.y + 0.5);
+    run.events.push({ type: 'gate' });
   }
-  level.pearls.forEach((p, i) => {
-    if (!run.pearlsTaken.has(i) && near(p.x, p.y)) {
-      run.pearlsTaken.add(i);
-      emit(run, 'pearl', p.x + 0.5, p.y + 0.5);
-    }
-  });
-  for (const c of run.cranks) {
-    if (c.cooldown <= 0 && near(c.x, c.y, 0.72)) {
-      c.cooldown = CRANK_COOLDOWN;
-      c.spin = 1;
-      run.tideY = Math.min(level.size + 0.6, run.tideY + CRANK_DRAIN);
-      run.tideHold = 1.6;
-      run.shake = Math.max(run.shake, 0.22);
-      emit(run, 'crank', c.x + 0.5, c.y + 0.5);
+
+  for (const sigil of v.sigils) {
+    if (!sigil.taken
+      && Math.abs(run.px - (sigil.x + 0.5)) < 0.55
+      && Math.abs(run.py - (sigil.y + 0.5)) < 0.55) {
+      sigil.taken = true;
+      run.sigils++;
+      run.totals.sigils++;
+      run.events.push({ type: 'sigil' });
     }
   }
-  const cp = level.checkpoint;
-  if (!run.checkpoint.lit && near(cp.x, cp.y)) {
-    run.checkpoint = { x: cp.x, y: cp.y, lit: true };
-    emit(run, 'checkpoint', cp.x + 0.5, cp.y + 0.5);
-  }
-  if (near(level.exit[0], level.exit[1], 0.58)) {
+
+  if (run.hasKey
+    && Math.abs(run.px - (v.exit.x + 0.5)) < 0.5
+    && Math.abs(run.py - (v.exit.y + 0.5)) < 0.5) {
     run.won = true;
-    run.winTime = run.time;
-    emit(run, 'win', level.exit[0] + 0.5, level.exit[1] + 0.5);
+    run.events.push({ type: 'win' });
   }
 }
 
-export function starsFor(run) {
-  if (!run.won) return 0;
-  let stars = 1;
-  if (run.pearlsTaken.size >= run.level.pearls.length) stars++;
-  if (run.winTime <= run.level.def.par) stars++;
-  return stars;
+export function formatTime(seconds) {
+  const s = Math.max(0, Math.floor(seconds));
+  const m = Math.floor(s / 60);
+  return String(m).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+}
+
+export function gradeFor(totals, vaultCount) {
+  const score = totals.time + totals.falls * 20 - totals.sigils * 15;
+  if (score < vaultCount * 55) return 'S — Keeper of the Turning Vault';
+  if (score < vaultCount * 85) return 'A — Gravity answers when you call';
+  if (score < vaultCount * 130) return 'B — The vault respects you now';
+  return 'C — Out, upright, and mostly unbruised';
 }
