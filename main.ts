@@ -1,4 +1,5 @@
-// Tumblewick, a tilt-board marble maze, handed in for the make.fun maze bounty.
+// Floodline, a maze race against the rising tide, handed in for the
+// make.fun maze bounty.
 // Node 22, standard library only. The game itself is the static game/
 // folder: plain files a desktop browser loads offline, no build step and
 // no network request. This program copies game/ and screenshots/ beside
@@ -32,7 +33,7 @@ try {
     game_max_bytes: 50331648,
     game_path_max_bytes: 1000,
   }));
-  console.log('Tumblewick handed in: game/, screenshots/ and dossier.json are in', out);
+  console.log('Floodline handed in: game/, screenshots/ and dossier.json are in', out);
 } catch (err) {
   if (err instanceof DossierError) console.error('dossier refused:', err.message);
   throw err;

@@ -3,37 +3,40 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tumblewick — a tilt-board marble maze</title>
+<title>Floodline — outrun the rising tide</title>
 <link rel="stylesheet" href="src/style.css">
 </head>
 <body>
 <main id="stage">
   <section id="board-wrap">
-    <canvas id="board" width="880" height="880" aria-label="Tumblewick maze board"></canvas>
+    <canvas id="board" width="760" height="760" aria-label="Floodline maze vault"></canvas>
     <div id="banner" hidden></div>
+    <div id="toast" hidden></div>
   </section>
   <aside id="panel">
-    <h1>TUMBLEWICK</h1>
-    <p class="tag">Tilt the board. Sink the marble.</p>
-    <p id="level-name">Level 1 · First Tilt</p>
+    <h1>FLOODLINE</h1>
+    <p class="tag">The tide is rising. Reach the gold door.</p>
+    <p id="level-name">Vault 1 · First Tide</p>
     <div id="stats">
       <div class="stat"><span>TIME</span><strong id="stat-time">0:00.0</strong></div>
-      <div class="stat"><span>TILTS</span><strong id="stat-tilts">0</strong></div>
-      <div class="stat"><span>STARS</span><strong id="stat-stars">0/3</strong></div>
+      <div class="stat"><span>STEPS</span><strong id="stat-steps">0</strong></div>
+      <div class="stat"><span>PEARLS</span><strong id="stat-pearls">0/3</strong></div>
     </div>
-    <div id="map-head"><span id="map-label">MAP 0% ROLLED</span><span class="gate-key">◎ exit cup</span></div>
+    <div id="air-head"><span id="air-label">AIR</span><span id="key-label">key: not yet</span></div>
+    <div id="air-bar"><div id="air-fill"></div></div>
+    <div id="map-head"><span id="map-label">MAP 0% CHARTED</span><span class="exit-key">★ gold door</span></div>
     <div id="map-bar"><div id="map-fill"></div></div>
-    <canvas id="minimap" width="300" height="300" aria-label="Map that fills as the marble rolls"></canvas>
+    <canvas id="minimap" width="300" height="300" aria-label="Map that fills as you run"></canvas>
     <ul id="legend">
-      <li><b>Arrows / WASD</b> or <b>hold mouse</b> — tilt the board</li>
-      <li><b>Shift</b> — gentle tilt for tight corners</li>
-      <li>★ stars hide off the safe line</li>
-      <li>● holes drop you back, +3 seconds</li>
-      <li>◆ buttons slide the brass gates open</li>
+      <li><b>Arrows / WASD</b> run · <b>click</b> a corridor to route there</li>
+      <li><b>Shift</b> sprint on dry stone</li>
+      <li>⚙ sluice cranks drain the tide back down</li>
+      <li>🗝 the brass key opens the barred gate</li>
+      <li>Under water your air runs out — wrong turns cost breath</li>
     </ul>
     <div id="buttons">
       <button id="btn-restart" type="button">RESTART</button>
-      <button id="btn-levels" type="button">LEVELS</button>
+      <button id="btn-levels" type="button">VAULTS</button>
       <button id="btn-sound" type="button">SOUND ON</button>
     </div>
     <p id="par-line"></p>

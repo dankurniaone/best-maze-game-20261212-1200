@@ -1,224 +1,190 @@
-// Tumblewick boards, hand-laid. One character is one cell:
-//   # wall        . oak floor     S start        X exit cup
-//   * star        o hole          B brass button G brass gate
-//   ~ slate (slick)               C checkpoint flag
-// A button slides every gate on the board open, for good.
+// Floodline levels: seeded maze generation and feature placement.
+// Every vault is carved by a recursive backtracker, braided with a few
+// loops so a wrong turn is a detour rather than a dead stop, then dressed
+// with a key, a barred gate on the true route, sluice cranks, pearls in
+// the far dead ends, and a checkpoint lantern halfway up.
 
+export function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function next() {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Seeds picked so the true route plus the key detour lengthens vault by
+// vault (72, 90, 102, 118, 126, 150 cells); pars sit at roughly twice a
+// perfect autopilot run, tide rates so the water is at your heels by par.
 export const LEVELS = [
-  {
-    name: 'First Tilt',
-    par: 20,
-    map: [
-      '#############',
-      '#S....#.....#',
-      '#.##..#..*..#',
-      '#..#.....#..#',
-      '#..#.#####..#',
-      '#..#.....#..#',
-      '#..#####.#..#',
-      '#......#.#..#',
-      '#.####.#.#..#',
-      '#.#..*.#.#o.#',
-      '#.#.####.##.#',
-      '#...*......X#',
-      '#############',
-    ],
-  },
-  {
-    name: 'Slate Run',
-    par: 28,
-    map: [
-      '###############',
-      '#S....#.......#',
-      '#.##..#..###..#',
-      '#..#.....#.*#.#',
-      '#..#.~~~.#.#..#',
-      '#..#..~..#.#.##',
-      '#.####~###.#..#',
-      '#....~.....#o.#',
-      '#.##########..#',
-      '#.#...*....#..#',
-      '#.#.######.#.##',
-      '#.#......#.#..#',
-      '#.######.#.##.#',
-      '#*.....o....X.#',
-      '###############',
-    ],
-  },
-  {
-    name: 'Brass Gates',
-    par: 32,
-    map: [
-      '###############',
-      '#S....#.......#',
-      '#.##..#..###..#',
-      '#..#..B..#.*#.#',
-      '#..#.#####.#..#',
-      '#..#.....#.#.##',
-      '#.####.#.#.#..#',
-      '#*...#.#.#.##.#',
-      '#.##.#.#.#....#',
-      '#.#..#.#.####.#',
-      '#.#.##.#....#.#',
-      '#.#.....#####.#',
-      '#.#####....G###',
-      '#*......#.#.X.#',
-      '###############',
-    ],
-  },
-  {
-    name: 'The Long Drop',
-    par: 40,
-    map: [
-      '#################',
-      '#S.....#........#',
-      '#.####.#..#####.#',
-      '#.#..#.#..#...#.#',
-      '#.#..#....#.#.#.#',
-      '#.#..######.#.#.#',
-      '#.#.......#.#...#',
-      '#.#######.#.#####',
-      '#.......#.#....*#',
-      '#.#####.#.#####.#',
-      '#.#...#...#...#.#',
-      '#.#.#.#####.#.#.#',
-      '#.#.#..C..#.#.#.#',
-      '#.#.#####.#.#.#.#',
-      '#.#.....#.#o#o#.#',
-      '#*..###...*...X.#',
-      '#################',
-    ],
-  },
-  {
-    name: 'Crosswind Halls',
-    par: 62,
-    map: [
-      '###################',
-      '#S......#.........#',
-      '#.####..#..#####..#',
-      '#.#..#.....#...#..#',
-      '#.#..#.~~~.#.#.#.##',
-      '#.#..#..~..#.#....#',
-      '#.####.#####.####.#',
-      '#......#...B....#.#',
-      '#.####.#.######.#.#',
-      '#.#..#.#......#.#.#',
-      '#.#..#.######.#.#.#',
-      '#.#..#......#.#...#',
-      '#.#########.#.###.#',
-      '#...*.....#.#...#.#',
-      '#.#######.#.###.#.#',
-      '#.#.....#.#...#.#.#',
-      '#.#.###.#.#########',
-      '#*..#o....G..*..X.#',
-      '###################',
-    ],
-  },
-  {
-    name: 'Tumblewick Deep',
-    par: 64,
-    map: [
-      '#####################',
-      '#S.......#..........#',
-      '#.######.#..#######.#',
-      '#.#....#.#..#.....#.#',
-      '#.#.##.#.##.#.###.#.#',
-      '#.#.#..#....#...#...#',
-      '#.#.#.#######.#####.#',
-      '#.#.#.......#.....*.#',
-      '#.#.#######.#####.#.#',
-      '#.#.......#.#...#.#.#',
-      '#.#######.#.#.#.#.#.#',
-      '#.......#.#.#.#.#...#',
-      '#.#####.#.#.#.#####.#',
-      '#.#...#...#.#.....#.#',
-      '#.#.#.#####.#######.#',
-      '#.#.#.....#.......#.#',
-      '#.#.#####.#######.#.#',
-      '#.#.....#...C...#.#.#',
-      '#.#####.#######.#.#.#',
-      '#*....B...o...G.*.X.#',
-      '#####################',
-    ],
-  },
+  { name: 'First Tide', size: 15, seed: 1056, tide: 0.3, par: 22, cranks: 1 },
+  { name: 'Brass Sluice', size: 17, seed: 1168, tide: 0.32, par: 27, cranks: 2 },
+  { name: 'The Drowned Stair', size: 17, seed: 1262, tide: 0.34, par: 31, cranks: 2 },
+  { name: 'Pearl Vault', size: 19, seed: 1127, tide: 0.35, par: 36, cranks: 2 },
+  { name: 'Undertow', size: 19, seed: 1312, tide: 0.37, par: 39, cranks: 3 },
+  { name: 'The Last Floodgate', size: 21, seed: 1056, tide: 0.39, par: 46, cranks: 3 },
 ];
 
-// Turn one ASCII board into the structures physics and rendering share.
-export function parseLevel(level) {
-  const rows = level.map;
-  const h = rows.length;
-  const w = rows[0].length;
-  const walls = new Set();
-  const slate = new Set();
-  const stars = [];
-  const holes = [];
-  const buttons = [];
-  const gates = [];
-  let start = null;
-  let exit = null;
-  let checkpoint = null;
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const c = rows[y][x];
-      const key = x + ',' + y;
-      if (c === '#') walls.add(key);
-      else if (c === '~') slate.add(key);
-      else if (c === '*') stars.push({ x: x + 0.5, y: y + 0.5, taken: false });
-      else if (c === 'o') holes.push({ x: x + 0.5, y: y + 0.5 });
-      else if (c === 'B') buttons.push({ x: x + 0.5, y: y + 0.5, pressed: false });
-      else if (c === 'G') gates.push({ x, y, open: 0 });
-      else if (c === 'S') start = { x: x + 0.5, y: y + 0.5 };
-      else if (c === 'X') exit = { x: x + 0.5, y: y + 0.5 };
-      else if (c === 'C') checkpoint = { x: x + 0.5, y: y + 0.5 };
+const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
+export function key(x, y) { return y * 64 + x; }
+
+function carveMaze(size, rand, loopScale = 0.55) {
+  const grid = Array.from({ length: size }, () => Array(size).fill('#'));
+  const stack = [[1, 1]];
+  grid[1][1] = '.';
+  while (stack.length) {
+    const [x, y] = stack[stack.length - 1];
+    const options = DIRS
+      .map(([dx, dy]) => [x + dx * 2, y + dy * 2])
+      .filter(([nx, ny]) => nx > 0 && ny > 0 && nx < size - 1 && ny < size - 1 && grid[ny][nx] === '#');
+    if (!options.length) { stack.pop(); continue; }
+    const [nx, ny] = options[Math.floor(rand() * options.length)];
+    grid[(y + ny) / 2][(x + nx) / 2] = '.';
+    grid[ny][nx] = '.';
+    stack.push([nx, ny]);
+  }
+  // Braid: knock through some walls between two floors, making loops.
+  let loops = Math.floor(size * loopScale);
+  for (let tries = 0; tries < size * size && loops > 0; tries++) {
+    const x = 1 + Math.floor(rand() * (size - 2));
+    const y = 1 + Math.floor(rand() * (size - 2));
+    if (grid[y][x] !== '#') continue;
+    const horiz = grid[y][x - 1] !== '#' && grid[y][x + 1] !== '#';
+    const vert = grid[y - 1][x] !== '#' && grid[y + 1][x] !== '#';
+    if (horiz !== vert) { grid[y][x] = '.'; loops--; }
+  }
+  return grid;
+}
+
+export function bfsDistances(grid, size, sx, sy, blocked = new Set()) {
+  const dist = new Map([[key(sx, sy), 0]]);
+  const queue = [[sx, sy]];
+  for (let head = 0; head < queue.length; head++) {
+    const [x, y] = queue[head];
+    const d = dist.get(key(x, y));
+    for (const [dx, dy] of DIRS) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
+      if (grid[ny][nx] === '#' || blocked.has(key(nx, ny))) continue;
+      if (!dist.has(key(nx, ny))) { dist.set(key(nx, ny), d + 1); queue.push([nx, ny]); }
     }
   }
-  return { name: level.name, par: level.par, w, h, walls, slate, stars, holes, buttons, gates, start, exit, checkpoint };
+  return dist;
 }
 
-export function isWall(board, cx, cy) {
-  return board.walls.has(cx + ',' + cy);
+export function bfsPath(grid, size, sx, sy, tx, ty, blocked = new Set()) {
+  const prev = new Map([[key(sx, sy), null]]);
+  const queue = [[sx, sy]];
+  for (let head = 0; head < queue.length; head++) {
+    const [x, y] = queue[head];
+    if (x === tx && y === ty) break;
+    for (const [dx, dy] of DIRS) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
+      if (grid[ny][nx] === '#' || blocked.has(key(nx, ny))) continue;
+      if (!prev.has(key(nx, ny))) { prev.set(key(nx, ny), [x, y]); queue.push([nx, ny]); }
+    }
+  }
+  if (!prev.has(key(tx, ty))) return null;
+  const path = [];
+  let cur = [tx, ty];
+  while (cur) { path.push(cur); cur = prev.get(key(cur[0], cur[1])); }
+  return path.reverse();
 }
 
-// A gate cell blocks until it has slid most of the way open.
-export function gateAt(board, cx, cy) {
-  return board.gates.find((g) => g.x === cx && g.y === cy) || null;
+function deadEnds(grid, size) {
+  const ends = [];
+  for (let y = 1; y < size - 1; y++) for (let x = 1; x < size - 1; x++) {
+    if (grid[y][x] === '#') continue;
+    const open = DIRS.filter(([dx, dy]) => grid[y + dy][x + dx] !== '#').length;
+    if (open === 1) ends.push([x, y]);
+  }
+  return ends;
 }
 
-export function cellSolid(board, cx, cy) {
-  if (cx < 0 || cy < 0 || cx >= board.w || cy >= board.h) return true;
-  if (isWall(board, cx, cy)) return true;
-  const gate = gateAt(board, cx, cy);
-  return Boolean(gate && gate.open < 0.75);
-}
+// Build one vault: grid plus every feature the engine needs, placed so the
+// run always works — the gate sits on the true route, the key is reachable
+// without passing it, pearls hide in dead ends away from the safe line.
+export function buildLevel(def) {
+  const { size } = def;
+  const start = [1, size - 2];
+  const exit = [size - 2, 1];
 
-// Breadth-first route over cells, for the autopilot and solvability checks.
-// Gates count as passable only when gatesOpen is set.
-export function findRoute(board, from, to, gatesOpen) {
-  const key = (x, y) => x + ',' + y;
-  const prev = new Map();
-  const queue = [[from.x, from.y]];
-  prev.set(key(from.x, from.y), null);
-  while (queue.length) {
-    const [x, y] = queue.shift();
-    if (x === to.x && y === to.y) {
-      const route = [];
-      let cur = [x, y];
-      while (cur) {
-        route.unshift({ x: cur[0] + 0.5, y: cur[1] + 0.5 });
-        cur = prev.get(key(cur[0], cur[1]));
+  // Carve until the vault has a true choke point: a route cell whose bars
+  // cut the gold door off completely, with room for a key on the near side.
+  // Braided loops make some seeds bypassable, so those seeds are re-rolled
+  // with fewer loops. Deterministic: the same def always builds the same vault.
+  let grid = null, route = null, gate = null, beforeGate = null;
+  for (let attempt = 0; attempt < 60 && !gate; attempt++) {
+    const rand = mulberry32(def.seed + attempt * 7919);
+    const candidate = carveMaze(size, rand, Math.max(0.12, 0.55 - attempt * 0.07));
+    candidate[start[1]][start[0]] = '.';
+    candidate[exit[1]][exit[0]] = '.';
+    candidate[start[1] - 1][start[0]] = '.';
+    candidate[exit[1]][exit[0] - 1] = '.';
+    const candRoute = bfsPath(candidate, size, start[0], start[1], exit[0], exit[1]);
+    if (!candRoute || candRoute.length < size) continue;
+    const ideal = Math.floor(candRoute.length * 0.58);
+    const order = candRoute
+      .map((cell, i) => [Math.abs(i - ideal), cell])
+      .sort((a, b) => a[0] - b[0]);
+    for (const [, [gx, gy]] of order) {
+      if ((gx === start[0] && gy === start[1]) || (gx === exit[0] && gy === exit[1])) continue;
+      const near = bfsDistances(candidate, size, start[0], start[1],
+        new Set([key(gx, gy)]));
+      if (!near.has(key(exit[0], exit[1])) && near.size > size * 2.2) {
+        grid = candidate; route = candRoute;
+        gate = { x: gx, y: gy }; beforeGate = near;
+        break;
       }
-      return route;
-    }
-    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      const nx = x + dx;
-      const ny = y + dy;
-      if (prev.has(key(nx, ny))) continue;
-      if (isWall(board, nx, ny)) continue;
-      const gate = gateAt(board, nx, ny);
-      if (gate && !gatesOpen) continue;
-      prev.set(key(nx, ny), [x, y]);
-      queue.push([nx, ny]);
     }
   }
-  return null;
+  if (!gate) throw new Error(`no choke point for ${def.name}`);
+
+  const onRoute = new Set(route.map(([x, y]) => key(x, y)));
+  const distStart = bfsDistances(grid, size, start[0], start[1]);
+
+  const ends = deadEnds(grid, size)
+    .filter(([x, y]) => !(x === start[0] && y === start[1]) && !(x === exit[0] && y === exit[1]));
+
+  // Key: a dead end on the start side of the gate, as far off-route as we can.
+  const keyCandidates = ends
+    .filter(([x, y]) => beforeGate.has(key(x, y)) && !onRoute.has(key(x, y)))
+    .sort((a, b) => (beforeGate.get(key(b[0], b[1])) - beforeGate.get(key(a[0], a[1]))));
+  const keyCell = keyCandidates[0] || route[Math.floor(route.length * 0.3)];
+  const brassKey = { x: keyCell[0], y: keyCell[1] };
+
+  // Pearls: three far dead ends, spread apart, none on the key cell.
+  const pearlCells = ends
+    .filter(([x, y]) => !(x === brassKey.x && y === brassKey.y))
+    .sort((a, b) => (distStart.get(key(b[0], b[1])) || 0) - (distStart.get(key(a[0], a[1])) || 0));
+  const pearls = [];
+  for (const [x, y] of pearlCells) {
+    if (pearls.length >= 3) break;
+    if (pearls.some((p) => Math.abs(p.x - x) + Math.abs(p.y - y) < 5)) continue;
+    pearls.push({ x, y });
+  }
+
+  // Cranks: on or beside the route, low enough that the tide matters.
+  const cranks = [];
+  const crankSpots = [0.3, 0.52, 0.78].slice(0, def.cranks);
+  for (const frac of crankSpots) {
+    const [x, y] = route[Math.floor(route.length * frac)];
+    if (!cranks.some((c) => c.x === x && c.y === y)) cranks.push({ x, y });
+  }
+
+  const flagCell = route[Math.floor(route.length * 0.45)];
+  const checkpoint = { x: flagCell[0], y: flagCell[1] };
+
+  return {
+    def, size, grid, start, exit, gate, brassKey, pearls, cranks, checkpoint,
+    routeLength: route.length,
+  };
+}
+
+export function isWall(level, x, y) {
+  if (x < 0 || y < 0 || x >= level.size || y >= level.size) return true;
+  return level.grid[y][x] === '#';
 }

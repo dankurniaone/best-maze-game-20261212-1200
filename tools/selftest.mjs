@@ -1,109 +1,98 @@
-// Tumblewick self-test: an autopilot tilts the board along a planned
-// route on every level and must sink the marble. Run: node tools/selftest.mjs
-import { LEVELS, parseLevel, isWall, gateAt } from '../game/src/levels.js';
-import { makeMarble, stepMarble, speedOf } from '../game/src/physics.js';
+// Floodline self-test: an autopilot keeper runs every vault headlessly —
+// start to brass key, key to gate, gate to gold door, detouring to a
+// sluice crank when the tide gets close — and must finish each vault
+// without drowning. Also checks pearls and cranks are reachable and the
+// map fills. Run: node tools/selftest.mjs
 
-// Route that treats holes as walls: the autopilot is careful, if slow.
-function planRoute(board, from, to, gatesOpen) {
-  const holes = new Set(board.holes.map((h) => Math.floor(h.x) + ',' + Math.floor(h.y)));
-  const prev = new Map();
-  const queue = [[from.x, from.y]];
-  prev.set(from.x + ',' + from.y, null);
-  while (queue.length) {
-    const [x, y] = queue.shift();
-    if (x === to.x && y === to.y) {
-      const route = [];
-      let cur = [x, y];
-      while (cur) {
-        route.unshift({ x: cur[0] + 0.5, y: cur[1] + 0.5 });
-        cur = prev.get(cur[0] + ',' + cur[1]);
-      }
-      return route;
-    }
-    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      const nx = x + dx;
-      const ny = y + dy;
-      const key = nx + ',' + ny;
-      if (prev.has(key) || isWall(board, nx, ny) || holes.has(key)) continue;
-      if (gateAt(board, nx, ny) && !gatesOpen) continue;
-      prev.set(key, [x, y]);
-      queue.push([nx, ny]);
-    }
-  }
-  return null;
-}
-
-function autopilot(levelIndex, seedJitter) {
-  const board = parseLevel(LEVELS[levelIndex]);
-  const ball = makeMarble(board.start);
-  const cell = (p) => ({ x: Math.floor(p.x), y: Math.floor(p.y) });
-  // Visit a button first when the board has gates.
-  let legs = [];
-  if (board.gates.length && board.buttons.length) {
-    legs.push(planRoute(board, cell(board.start), cell(board.buttons[0]), false));
-    legs.push(planRoute(board, cell(board.buttons[0]), cell(board.exit), true));
-  } else {
-    legs.push(planRoute(board, cell(board.start), cell(board.exit), true));
-  }
-  if (legs.some((l) => !l)) return { ok: false, why: 'no route' };
-  let route = legs.flat();
-  let wp = 1;
-  let falls = 0;
-  let respawn = { ...board.start };
-  const dt = 1 / 60;
-  // Deterministic jitter so reruns differ without hiding failures.
-  let rng = seedJitter * 2654435761 % 4294967296;
-  const rand = () => {
-    rng = (rng * 1664525 + 1013904223) % 4294967296;
-    return rng / 4294967296 - 0.5;
-  };
-  for (let t = 0; t < 60 * 240; t++) {
-    const seconds = t * dt;
-    // Press buttons, open gates, light the checkpoint, as the game does.
-    for (const btn of board.buttons) {
-      if (!btn.pressed && Math.hypot(ball.x - btn.x, ball.y - btn.y) < 0.5) btn.pressed = true;
-    }
-    if (board.buttons.some((b) => b.pressed)) {
-      for (const gate of board.gates) gate.open = Math.min(1, gate.open + dt * 1.6);
-    }
-    if (board.checkpoint && Math.hypot(ball.x - board.checkpoint.x, ball.y - board.checkpoint.y) < 0.6) {
-      respawn = { ...board.checkpoint };
-    }
-    for (const hole of board.holes) {
-      if (Math.hypot(ball.x - hole.x, ball.y - hole.y) < 0.24) {
-        falls++;
-        ball.x = respawn.x; ball.y = respawn.y; ball.vx = 0; ball.vy = 0;
-      }
-    }
-    if (Math.hypot(ball.x - board.exit.x, ball.y - board.exit.y) < 0.36 && speedOf(ball) < 5.5) {
-      return { ok: true, seconds: seconds + falls * 3, falls };
-    }
-    while (wp < route.length - 1 &&
-           Math.hypot(ball.x - route[wp].x, ball.y - route[wp].y) < 0.42) wp++;
-    const target = route[Math.min(wp, route.length - 1)];
-    const dx = target.x - ball.x;
-    const dy = target.y - ball.y;
-    const dist = Math.hypot(dx, dy) || 1;
-    const cruise = Math.min(3.4, 0.9 + dist * 1.6);
-    let tiltX = ((dx / dist) * cruise - ball.vx) * 0.55 + rand() * 0.05;
-    let tiltY = ((dy / dist) * cruise - ball.vy) * 0.55 + rand() * 0.05;
-    const mag = Math.hypot(tiltX, tiltY);
-    if (mag > 1) { tiltX /= mag; tiltY /= mag; }
-    stepMarble(board, ball, { x: tiltX, y: tiltY }, dt);
-  }
-  return { ok: false, why: 'timed out', falls };
-}
+import { LEVELS, bfsDistances, bfsPath, buildLevel, key } from '../game/src/levels.js';
+import { createRun, mappedPercent, routeTo, stepRun } from '../game/src/engine.js';
 
 let failures = 0;
-for (let i = 0; i < LEVELS.length; i++) {
-  for (const seed of [1, 7, 43]) {
-    const r = autopilot(i, seed);
-    console.log(
-      `level ${i + 1} ${LEVELS[i].name} seed ${seed}: ` +
-      (r.ok ? `sunk in ${r.seconds.toFixed(1)}s (par ${LEVELS[i].par}s), falls ${r.falls}`
-            : `FAILED ${r.why}, falls ${r.falls ?? 0}`));
-    if (!r.ok) failures++;
-  }
+function check(label, ok, detail = '') {
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}${detail ? ` — ${detail}` : ''}`);
+  if (!ok) failures++;
 }
-console.log(failures === 0 ? 'SELFTEST PASS: autopilot sank every board' : `SELFTEST FAIL: ${failures} runs`);
-process.exit(failures === 0 ? 0 : 1);
+
+function autopilot(level, maxSeconds = 240) {
+  const run = createRun(level);
+  const dt = 1 / 60;
+  let phase = 'key';
+  let phaseTime = 0;
+  for (let t = 0; t < maxSeconds && !run.won; t += dt) {
+    phaseTime += dt;
+    if (phase === 'crank' && phaseTime > 14) { phase = run.hasKey ? 'exit' : 'key'; phaseTime = 0; run.path = null; }
+    const cellX = Math.floor(run.px), cellY = Math.floor(run.py);
+    const tideClose = run.tideY - run.py < 2.2;
+    if (phase !== 'crank' && tideClose) {
+      const ready = run.cranks.filter((c) => c.cooldown <= 0);
+      if (ready.length) {
+        const c = ready.sort((a, b) =>
+          (Math.abs(a.x - cellX) + Math.abs(a.y - cellY))
+          - (Math.abs(b.x - cellX) + Math.abs(b.y - cellY)))[0];
+        if (routeTo(run, c.x, c.y)) phase = 'crank';
+      }
+    }
+    if (phase === 'crank' && (!run.path || !run.path.length)) phase = run.hasKey ? 'exit' : 'key';
+    if (phase === 'key' && run.hasKey) phase = 'exit';
+    if (!run.path || !run.path.length) {
+      const target = phase === 'key'
+        ? [level.brassKey.x, level.brassKey.y]
+        : [level.exit[0], level.exit[1]];
+      if (!routeTo(run, target[0], target[1])) {
+        // Gate still shut and key phase done: walk to the gate to open it.
+        if (!routeTo(run, level.gate.x, level.gate.y)) break;
+      }
+    }
+    stepRun(run, { x: 0, y: 0, sprint: true }, dt);
+    run.events.splice(0);
+  }
+  return run;
+}
+
+for (const def of LEVELS) {
+  const level = buildLevel(def);
+  const dist = bfsDistances(level.grid, level.size, level.start[0], level.start[1]);
+  const reachable = (x, y) => dist.has(key(x, y));
+  check(`${def.name}: key, gate, cranks, pearls, exit reachable`,
+    reachable(level.brassKey.x, level.brassKey.y)
+    && reachable(level.gate.x, level.gate.y)
+    && level.cranks.every((c) => reachable(c.x, c.y))
+    && level.pearls.every((p) => reachable(p.x, p.y))
+    && reachable(level.exit[0], level.exit[1]),
+    `route ${level.routeLength} cells, pearls ${level.pearls.length}`);
+
+  const beforeGate = bfsDistances(level.grid, level.size,
+    level.start[0], level.start[1], new Set([key(level.gate.x, level.gate.y)]));
+  check(`${def.name}: key reachable before the gate`,
+    beforeGate.has(key(level.brassKey.x, level.brassKey.y))
+    && !beforeGate.has(key(level.exit[0], level.exit[1])),
+    'gate truly blocks the door');
+
+  const run = autopilot(level);
+  check(`${def.name}: autopilot escapes`,
+    run.won && run.deaths === 0,
+    `time ${run.winTime.toFixed(1)}s (par ${def.par}s), steps ${run.steps}, `
+    + `drowned ${run.deaths}x, map ${mappedPercent(run)}%`);
+}
+
+// Determinism: same seed, same vault, byte for byte.
+const a = buildLevel(LEVELS[2]);
+const b = buildLevel(LEVELS[2]);
+check('seeded vaults are deterministic',
+  JSON.stringify(a.grid) === JSON.stringify(b.grid)
+  && a.brassKey.x === b.brassKey.x && a.gate.y === b.gate.y);
+
+// Mouse routing respects the shut gate.
+{
+  const level = buildLevel(LEVELS[0]);
+  const run = createRun(level);
+  const blockedRoute = routeTo(run, level.exit[0], level.exit[1]);
+  run.hasKey = true;
+  run.px = level.gate.x + 0.5; run.py = level.gate.y + 1.5;
+  stepRun(run, { x: 0, y: -1, sprint: false }, 1 / 60);
+  check('shut gate blocks routing, key opens it',
+    blockedRoute === null && run.gateOpen === true);
+}
+
+console.log(failures ? `\n${failures} FAILURE(S)` : '\nall self-tests passed');
+process.exit(failures ? 1 : 0);

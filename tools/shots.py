@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Render Tumblewick screenshots with headless Chrome: real renders of
-the game's own code via its ?shot= poses, saved as JPEGs under the
-256 KiB gate. Run with a python that has Pillow."""
+"""Render Floodline screenshots with headless Chrome: real renders of the
+game's own code via its ?shot= poses, saved as JPEGs under the 256 KiB
+gate. Run with a python that has Pillow."""
 import functools
 import http.server
 import os
@@ -16,7 +16,7 @@ CHROME = os.path.expanduser(
     "chrome-headless-shell-linux64/chrome-headless-shell")
 SHOTS = [
     ("1-cover.jpg", "cover"),
-    ("2-gate.jpg", "gate"),
+    ("2-drain.jpg", "drain"),
     ("3-deep.jpg", "deep"),
     ("4-win.jpg", "win"),
 ]

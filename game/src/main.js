@@ -1,502 +1,301 @@
-// Tumblewick: a tilt-board marble maze. Tilt with arrows, WASD or a
-// held mouse; sink the brass marble in the exit cup. Holes drop you
-// back three seconds, buttons slide brass gates open, slate is slick,
-// and every run is timed and counted, tilt by tilt.
+// Floodline main: input, the frame loop, HUD, overlays, best times, and
+// the ?shot= poses the screenshots are rendered from.
 
-import { LEVELS, parseLevel, findRoute } from './levels.js';
-import { makeMarble, stepMarble, speedOf, cellOf } from './physics.js';
-import { drawBoard, drawMinimap } from './render.js';
-import { BoardAudio } from './audio.js';
+import { LEVELS, bfsPath, buildLevel, key } from './levels.js';
+import {
+  AIR_SECONDS, createRun, mappedPercent, routeTo, starsFor, stepRun,
+} from './engine.js';
+import { drawMinimap, drawScene, spawnParticles } from './render.js';
+import { setSound, setTideHush, sfx, soundEnabled, unlockAudio } from './audio.js';
 
-const boardCanvas = document.getElementById('board');
-const mapCanvas = document.getElementById('minimap');
+const board = document.getElementById('board');
+const bctx = board.getContext('2d');
+const minimap = document.getElementById('minimap');
+const mctx = minimap.getContext('2d');
 const banner = document.getElementById('banner');
-const audio = new BoardAudio();
+const toast = document.getElementById('toast');
+const el = (id) => document.getElementById(id);
 
-const game = {
-  levelIndex: 0,
-  board: null,
-  ball: null,
-  state: 'title', // title | playing | falling | sinking | won
-  tilt: { x: 0, y: 0 },
-  tiltTarget: { x: 0, y: 0 },
-  keys: new Set(),
-  pointer: null,
-  elapsed: 0,
-  started: false,
-  tilts: 0,
-  lastTiltDir: '',
-  visited: new Set(),
-  trail: [],
-  particles: [],
-  floats: [],
-  shake: 0,
-  falling: 0,
-  sinking: 0,
-  checkpointLit: false,
-  respawn: null,
-  time: 0,
-  hotWarnAt: 0,
-};
+const shot = new URLSearchParams(location.search).get('shot');
+let levelIndex = 0;
+let level = buildLevel(LEVELS[0]);
+let run = createRun(level);
+let keys = new Set();
+let toastUntil = 0;
+let elapsed = 0;
+let splashTimer = 0;
 
-function loadLevel(index) {
-  game.levelIndex = index;
-  game.board = parseLevel(LEVELS[index]);
-  game.ball = makeMarble(game.board.start);
-  game.respawn = { ...game.board.start };
-  game.checkpointLit = false;
-  game.elapsed = 0;
-  game.started = false;
-  game.tilts = 0;
-  game.lastTiltDir = '';
-  game.visited = new Set();
-  game.trail = [];
-  game.particles = [];
-  game.floats = [];
-  game.falling = 0;
-  game.sinking = 0;
-  game.tilt = { x: 0, y: 0 };
-  game.tiltTarget = { x: 0, y: 0 };
-  markVisited();
-  document.getElementById('level-name').textContent =
-    `Level ${index + 1} · ${game.board.name}`;
-  document.getElementById('par-line').textContent =
-    `Par ${formatTime(game.board.par)} · best ${bestTime(index)}`;
+function fmtTime(s) {
+  const m = Math.floor(s / 60);
+  const sec = s - m * 60;
+  return `${m}:${sec < 10 ? '0' : ''}${sec.toFixed(1)}`;
+}
+
+function bestKey(i) { return `floodline-best-${i}`; }
+function loadBest(i) {
+  try { const v = localStorage.getItem(bestKey(i)); return v ? Number(v) : null; }
+  catch { return null; }
+}
+function saveBest(i, s) {
+  try { localStorage.setItem(bestKey(i), String(s)); } catch { /* private mode */ }
+}
+
+function showToast(text, seconds = 2.2) {
+  toast.textContent = text;
+  toast.hidden = false;
+  toastUntil = elapsed + seconds;
+}
+
+function startLevel(i) {
+  levelIndex = i;
+  level = buildLevel(LEVELS[i]);
+  run = createRun(level);
+  banner.hidden = true;
+  el('level-name').textContent = `Vault ${i + 1} · ${LEVELS[i].name}`;
+  const best = loadBest(i);
+  el('par-line').textContent =
+    `Par ${fmtTime(LEVELS[i].par)}${best ? ` · your best ${fmtTime(best)}` : ''} · tide rises ${LEVELS[i].tide.toFixed(2)} rows/s`;
   updateHud();
 }
 
-function bestTime(index) {
-  try {
-    const raw = localStorage.getItem('tumblewick-best-' + index);
-    return raw ? formatTime(Number(raw)) : '—';
-  } catch {
-    return '—';
-  }
-}
-
-function saveBest(index, seconds) {
-  try {
-    const raw = localStorage.getItem('tumblewick-best-' + index);
-    if (!raw || seconds < Number(raw)) {
-      localStorage.setItem('tumblewick-best-' + index, String(seconds));
-    }
-  } catch { /* private mode: best times just do not stick */ }
-}
-
-function formatTime(seconds) {
-  const m = Math.floor(seconds / 60);
-  const s = seconds - m * 60;
-  return m + ':' + s.toFixed(1).padStart(4, '0');
-}
-
-function markVisited() {
-  const c = cellOf(game.ball);
-  for (let y = c.y - 1; y <= c.y + 1; y++) {
-    for (let x = c.x - 1; x <= c.x + 1; x++) {
-      if (x >= 0 && y >= 0 && x < game.board.w && y < game.board.h) {
-        game.visited.add(x + ',' + y);
-      }
-    }
-  }
-}
-
-function mapPercent() {
-  let floor = 0;
-  let seen = 0;
-  for (let y = 0; y < game.board.h; y++) {
-    for (let x = 0; x < game.board.w; x++) {
-      if (game.board.walls.has(x + ',' + y)) continue;
-      floor++;
-      if (game.visited.has(x + ',' + y)) seen++;
-    }
-  }
-  return floor ? Math.round((seen / floor) * 100) : 0;
-}
-
-function starsTaken() {
-  return game.board.stars.filter((s) => s.taken).length;
-}
-
-function updateHud() {
-  document.getElementById('stat-time').textContent = formatTime(game.elapsed);
-  document.getElementById('stat-tilts').textContent = String(game.tilts);
-  document.getElementById('stat-stars').textContent =
-    starsTaken() + '/' + game.board.stars.length;
-  const pct = mapPercent();
-  document.getElementById('map-label').textContent = `MAP ${pct}% ROLLED`;
-  document.getElementById('map-fill').style.width = pct + '%';
-}
-
-function burst(x, y, color, n = 16) {
-  for (let i = 0; i < n; i++) {
-    const a = Math.random() * Math.PI * 2;
-    const v = 0.8 + Math.random() * 2.2;
-    game.particles.push({
-      x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 0.6,
-      r: 2 + Math.random() * 3.5, life: 0.9, color,
-    });
-  }
-}
-
-function floatText(x, y, text, color) {
-  game.floats.push({ x, y, text, color, life: 1.4 });
-}
-
-function showBanner(html) {
-  banner.innerHTML = `<div class="card">${html}</div>`;
+function showWin() {
+  const stars = starsFor(run);
+  const prevBest = loadBest(levelIndex);
+  if (!prevBest || run.winTime < prevBest) saveBest(levelIndex, run.winTime);
+  const last = levelIndex >= LEVELS.length - 1;
+  banner.innerHTML = `<div class="card">
+    <h2>${last ? 'THE LAST DOOR' : 'DRY LAND!'}</h2>
+    <div class="stars">${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}</div>
+    <p>${LEVELS[levelIndex].name} cleared in <b>${fmtTime(run.winTime)}</b> · par ${fmtTime(LEVELS[levelIndex].par)}</p>
+    <p>${run.steps} steps · ${run.pearlsTaken.size}/${level.pearls.length} pearls · ${mappedPercent(run)}% charted${run.deaths ? ` · drowned ${run.deaths}×` : ' · never drowned'}</p>
+    <div class="row">
+      ${last ? '' : '<button id="btn-next" type="button">NEXT VAULT →</button>'}
+      <button id="btn-again" type="button" class="ghost">RUN IT AGAIN</button>
+      <button id="btn-vaults" type="button" class="ghost">VAULTS</button>
+    </div>
+  </div>`;
   banner.hidden = false;
-}
-
-function hideBanner() {
-  banner.hidden = true;
-  banner.innerHTML = '';
-}
-
-function showTitle() {
-  game.state = 'title';
-  showBanner(`
-    <h2>TUMBLEWICK</h2>
-    <p>Tilt the oak board and roll the brass marble<br>into the glowing exit cup.</p>
-    <p>Holes cost you 3 seconds. Buttons open brass gates.<br>
-    Slate is slick. Stars hide off the safe line.</p>
-    <button id="banner-play" type="button">▶ TILT THE BOARD</button>
-    <button id="banner-levels" type="button" class="ghost">LEVELS</button>
-    <p style="font-size:15px;color:#c9a86a">Arrows / WASD or hold the mouse · Shift for a gentle tilt</p>`);
-  document.getElementById('banner-play').onclick = () => startRun();
-  document.getElementById('banner-levels').onclick = () => showLevels();
+  const next = el('btn-next');
+  if (next) next.addEventListener('click', () => startLevel(levelIndex + 1));
+  el('btn-again').addEventListener('click', () => startLevel(levelIndex));
+  el('btn-vaults').addEventListener('click', showLevels);
 }
 
 function showLevels() {
-  game.state = 'title';
-  const cells = LEVELS.map((lv, i) =>
-    `<button type="button" data-level="${i}">${i + 1}. ${lv.name}<small>par ${formatTime(lv.par)} · best ${bestTime(i)}</small></button>`).join('');
-  showBanner(`<h2>BOARDS</h2><div class="level-grid">${cells}</div>`);
-  banner.querySelectorAll('[data-level]').forEach((btn) => {
-    btn.onclick = () => { loadLevel(Number(btn.dataset.level)); startRun(); };
-  });
+  banner.innerHTML = `<div class="card">
+    <h2>THE VAULTS</h2>
+    <p>Six flooded vaults. Each tide rises faster.</p>
+    <div class="level-grid">
+      ${LEVELS.map((l, i) => {
+        const best = loadBest(i);
+        return `<button type="button" data-level="${i}">${i + 1} · ${l.name}<small>par ${fmtTime(l.par)}${best ? ` · best ${fmtTime(best)}` : ''}</small></button>`;
+      }).join('')}
+    </div>
+    <div class="row"><button id="btn-close" type="button" class="ghost">BACK</button></div>
+  </div>`;
+  banner.hidden = false;
+  banner.querySelectorAll('[data-level]').forEach((b) =>
+    b.addEventListener('click', () => startLevel(Number(b.dataset.level))));
+  el('btn-close').addEventListener('click', () => { banner.hidden = true; });
 }
 
-function startRun() {
-  hideBanner();
-  game.state = 'playing';
-  audio.ensure();
-}
+const EVENT_FX = {
+  key: () => { sfx.key(); showToast('🗝 Brass key — the barred gate will open'); },
+  gate: () => { sfx.gate(); showToast('Gate open. Up, before the tide!'); },
+  pearl: () => { sfx.pearl(); showToast(`Pearl ${run.pearlsTaken.size}/${level.pearls.length}`); },
+  crank: () => { sfx.crank(); showToast('⚙ Sluice open — tide draining!'); },
+  checkpoint: () => { sfx.checkpoint(); showToast('🏮 Lantern lit — checkpoint set'); },
+  drown: () => { sfx.drown(); showToast(`The tide took you. +5s — back to the ${run.checkpoint.lit ? 'lantern' : 'dock'}`); },
+  win: () => { sfx.win(); showWin(); },
+};
 
-function winRun() {
-  game.state = 'won';
-  audio.win();
-  audio.setRoll(0);
-  burst(game.board.exit.x, game.board.exit.y, '#2fe8c8', 34);
-  burst(game.board.exit.x, game.board.exit.y, '#ffcf5e', 24);
-  const underPar = game.elapsed <= game.board.par;
-  const allStars = starsTaken() === game.board.stars.length;
-  const earned = 1 + (allStars ? 1 : 0) + (underPar ? 1 : 0);
-  saveBest(game.levelIndex, game.elapsed);
-  const next = game.levelIndex + 1 < LEVELS.length;
-  showBanner(`
-    <h2>SUNK IT!</h2>
-    <div class="stars">${'★'.repeat(earned)}${'☆'.repeat(3 - earned)}</div>
-    <p>${game.board.name} in <b>${formatTime(game.elapsed)}</b> · ${game.tilts} tilts · ${starsTaken()}/${game.board.stars.length} stars</p>
-    <p style="color:#c9a86a">Par ${formatTime(game.board.par)}${underPar ? ' — beaten!' : ''}${allStars ? ' · every star found' : ''}</p>
-    ${next ? '<button id="banner-next" type="button">NEXT BOARD ▶</button>' : '<p>That was the deepest board. The marble rests.</p>'}
-    <button id="banner-again" type="button" class="ghost">ROLL AGAIN</button>
-    <button id="banner-levels" type="button" class="ghost">LEVELS</button>`);
-  if (next) {
-    document.getElementById('banner-next').onclick = () => {
-      loadLevel(game.levelIndex + 1);
-      startRun();
-    };
-  }
-  document.getElementById('banner-again').onclick = () => {
-    loadLevel(game.levelIndex);
-    startRun();
-  };
-  document.getElementById('banner-levels').onclick = () => showLevels();
-  document.getElementById('par-line').textContent =
-    `Par ${formatTime(game.board.par)} · best ${bestTime(game.levelIndex)}`;
-}
-
-function readTiltTarget() {
-  let x = 0;
-  let y = 0;
-  if (game.keys.has('left')) x -= 1;
-  if (game.keys.has('right')) x += 1;
-  if (game.keys.has('up')) y -= 1;
-  if (game.keys.has('down')) y += 1;
-  if (game.pointer) {
-    x = game.pointer.x;
-    y = game.pointer.y;
-  }
-  const mag = Math.hypot(x, y);
-  if (mag > 1) { x /= mag; y /= mag; }
-  if (game.keys.has('gentle')) { x *= 0.42; y *= 0.42; }
-  game.tiltTarget = { x, y };
-}
-
-function countTilt() {
-  const { x, y } = game.tiltTarget;
-  if (Math.hypot(x, y) < 0.35) return;
-  const dir = Math.sign(Math.round(x * 2)) + ',' + Math.sign(Math.round(y * 2));
-  if (dir !== game.lastTiltDir) {
-    game.lastTiltDir = dir;
-    game.tilts++;
-    if (!game.started) game.started = true;
+function drainEvents() {
+  for (const ev of run.events.splice(0)) {
+    spawnParticles(ev.type, ev.x, ev.y);
+    if (EVENT_FX[ev.type]) EVENT_FX[ev.type]();
   }
 }
 
-function checkPickups() {
-  const ball = game.ball;
-  for (const star of game.board.stars) {
-    if (!star.taken && Math.hypot(ball.x - star.x, ball.y - star.y) < 0.55) {
-      star.taken = true;
-      audio.star();
-      burst(star.x, star.y, '#ffcf5e', 18);
-      floatText(star.x, star.y - 0.5, '★', '#ffcf5e');
+function updateHud() {
+  el('stat-time').textContent = fmtTime(run.time);
+  el('stat-steps').textContent = String(run.steps);
+  el('stat-pearls').textContent = `${run.pearlsTaken.size}/${level.pearls.length}`;
+  const airPct = Math.max(0, (run.air / AIR_SECONDS) * 100);
+  const fill = el('air-fill');
+  fill.style.width = `${airPct}%`;
+  fill.className = run.submerged && airPct < 45 ? 'low' : '';
+  el('air-label').textContent = run.submerged ? 'AIR — GET UP!' : 'AIR';
+  el('key-label').textContent = run.gateOpen
+    ? 'gate: open'
+    : run.hasKey ? '🗝 key carried' : 'key: not yet';
+  const pct = mappedPercent(run);
+  el('map-label').textContent = `MAP ${pct}% CHARTED`;
+  el('map-fill').style.width = `${pct}%`;
+}
+
+function inputVector() {
+  let x = 0, y = 0;
+  if (keys.has('arrowleft') || keys.has('a')) x -= 1;
+  if (keys.has('arrowright') || keys.has('d')) x += 1;
+  if (keys.has('arrowup') || keys.has('w')) y -= 1;
+  if (keys.has('arrowdown') || keys.has('s')) y += 1;
+  return { x, y, sprint: keys.has('shift') };
+}
+
+let lastTs = performance.now();
+function frame(ts) {
+  const dt = Math.min(0.05, (ts - lastTs) / 1000);
+  lastTs = ts;
+  elapsed += dt;
+  if (!shot) {
+    if (banner.hidden) stepRun(run, inputVector(), dt);
+    drainEvents();
+    if (toastUntil && elapsed > toastUntil) { toast.hidden = true; toastUntil = 0; }
+    if (run.moving && run.submerged) {
+      splashTimer -= dt;
+      if (splashTimer <= 0) {
+        splashTimer = 0.22;
+        spawnParticles('splash', run.px, run.tideY);
+        sfx.splash();
+      }
     }
+    const tideNear = Math.max(0, Math.min(1, 1 - (run.tideY - run.py) / 7));
+    setTideHush(tideNear, run.submerged);
+    updateHud();
   }
-  for (const btn of game.board.buttons) {
-    if (!btn.pressed && Math.hypot(ball.x - btn.x, ball.y - btn.y) < 0.5) {
-      btn.pressed = true;
-      audio.button();
-      burst(btn.x, btn.y, '#e8b45a', 14);
-      floatText(btn.x, btn.y - 0.6, 'GATE OPEN', '#ffd98a');
-    }
-  }
-  if (game.board.checkpoint && !game.checkpointLit &&
-      Math.hypot(ball.x - game.board.checkpoint.x, ball.y - game.board.checkpoint.y) < 0.6) {
-    game.checkpointLit = true;
-    game.respawn = { ...game.board.checkpoint };
-    audio.star();
-    floatText(game.board.checkpoint.x, game.board.checkpoint.y - 0.6, 'CHECKPOINT', '#2fe8c8');
-  }
-  for (const hole of game.board.holes) {
-    if (Math.hypot(ball.x - hole.x, ball.y - hole.y) < 0.24) {
-      game.state = 'falling';
-      game.falling = 0;
-      game.elapsed += 3;
-      audio.fall();
-      floatText(hole.x, hole.y - 0.6, '+3s', '#ff9a7a');
-      return;
-    }
-  }
-  const exitDist = Math.hypot(ball.x - game.board.exit.x, ball.y - game.board.exit.y);
-  if (exitDist < 0.36) {
-    if (speedOf(ball) < 5.5) {
-      game.state = 'sinking';
-      game.sinking = 0;
-    } else if (game.time - game.hotWarnAt > 1.2) {
-      game.hotWarnAt = game.time;
-      floatText(game.board.exit.x, game.board.exit.y - 0.8, 'TOO HOT — BRAKE!', '#ff9a7a');
-      audio.knock(2);
-    }
-  }
-}
-
-function update(dt) {
-  game.time += dt;
-  // Gates slide toward open once any button is pressed.
-  const anyPressed = game.board.buttons.some((b) => b.pressed);
-  for (const gate of game.board.gates) {
-    if (anyPressed && gate.open < 1) gate.open = Math.min(1, gate.open + dt * 1.6);
-  }
-  // Particles and floats always drift.
-  for (const p of game.particles) {
-    p.x += p.vx * dt;
-    p.y += p.vy * dt;
-    p.vy += 3.2 * dt;
-    p.life -= dt * 1.1;
-  }
-  game.particles = game.particles.filter((p) => p.life > 0);
-  for (const f of game.floats) {
-    f.y -= dt * 0.55;
-    f.life -= dt;
-  }
-  game.floats = game.floats.filter((f) => f.life > 0);
-  game.shake = Math.max(0, game.shake - dt * 26);
-
-  if (game.state === 'falling') {
-    game.falling += dt * 2.4;
-    if (game.falling >= 1) {
-      game.ball = makeMarble(game.respawn);
-      game.falling = 0;
-      game.trail = [];
-      game.state = 'playing';
-      burst(game.ball.x, game.ball.y, '#fff3d6', 10);
-    }
-    return;
-  }
-  if (game.state === 'sinking') {
-    game.sinking += dt * 2.2;
-    game.ball.x += (game.board.exit.x - game.ball.x) * dt * 9;
-    game.ball.y += (game.board.exit.y - game.ball.y) * dt * 9;
-    if (game.sinking >= 1) winRun();
-    return;
-  }
-  if (game.state !== 'playing') return;
-
-  readTiltTarget();
-  countTilt();
-  const ease = 1 - Math.exp(-dt * 7);
-  game.tilt.x += (game.tiltTarget.x - game.tilt.x) * ease;
-  game.tilt.y += (game.tiltTarget.y - game.tilt.y) * ease;
-
-  const impact = stepMarble(game.board, game.ball, game.tilt, dt);
-  if (impact > 1.4) {
-    audio.knock(impact);
-    game.shake = Math.min(7, impact * 1.1);
-  }
-  audio.setRoll(speedOf(game.ball));
-  if (game.started) game.elapsed += dt;
-
-  game.trail.push({ x: game.ball.x, y: game.ball.y });
-  if (game.trail.length > 26) game.trail.shift();
-  markVisited();
-  checkPickups();
-  updateHud();
-}
-
-function draw() {
-  drawBoard(boardCanvas.getContext('2d'), {
-    board: game.board,
-    ball: game.ball,
-    tilt: game.tilt,
-    time: game.time,
-    trail: game.trail,
-    particles: game.particles,
-    floats: game.floats,
-    shake: game.shake,
-    falling: game.state === 'falling' ? game.falling : (game.state === 'sinking' ? game.sinking * 0.8 : 0),
-    checkpointLit: game.checkpointLit,
-  });
-  drawMinimap(mapCanvas.getContext('2d'), game.board, game.visited, game.ball);
-}
-
-let last = performance.now();
-function frame(now) {
-  const dt = Math.min(0.033, (now - last) / 1000);
-  last = now;
-  update(dt);
-  draw();
+  drawScene(bctx, run, board.width, elapsed, shot ? 0.016 : dt);
+  drawMinimap(mctx, run, minimap.width);
   requestAnimationFrame(frame);
 }
 
-// Input: arrows / WASD tilt, Shift is gentle, R restarts, M mutes.
-const KEYMAP = {
-  ArrowLeft: 'left', KeyA: 'left',
-  ArrowRight: 'right', KeyD: 'right',
-  ArrowUp: 'up', KeyW: 'up',
-  ArrowDown: 'down', KeyS: 'down',
-  ShiftLeft: 'gentle', ShiftRight: 'gentle',
-};
+// --- screenshot poses -----------------------------------------------------
+// Deterministic mid-run states, rendered by tools/shots.py. Each pose puts
+// the keeper on the true route with the tide up, the map partly charted,
+// and the counters mid-run, so the sheet shows a game being played.
+function revealRoute(uptoFrac) {
+  const route = bfsPath(level.grid, level.size,
+    level.start[0], level.start[1], level.exit[0], level.exit[1]);
+  const upto = Math.min(route.length - 1, Math.floor(route.length * uptoFrac));
+  for (let i = 0; i <= upto; i++) {
+    const [x, y] = route[i];
+    for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
+      const nx = x + dx, ny = y + dy;
+      if (nx >= 0 && ny >= 0 && nx < level.size && ny < level.size
+        && Math.abs(dx) + Math.abs(dy) <= 4) run.visited.add(key(nx, ny));
+    }
+  }
+  return route;
+}
+
+function poseAt(route, frac) {
+  const [x, y] = route[Math.floor(route.length * frac)];
+  run.px = x + 0.5;
+  run.py = y + 0.5;
+  run.facing = 1;
+  run.moving = true;
+}
+
+function setupShot(name) {
+  if (name === 'cover') {
+    startLevel(2);
+    const route = revealRoute(0.62);
+    // Keeper mid-vault, dry, tide below: the cover's hero.
+    let best = Math.floor(route.length * 0.47);
+    for (let i = Math.floor(route.length * 0.3); i < route.length * 0.72; i++) {
+      const y = route[i][1];
+      if (y > level.size * 0.3 && y < level.size * 0.52
+        && Math.abs(y - level.size * 0.42) < Math.abs(route[best][1] - level.size * 0.42)) best = i;
+    }
+    run.px = route[best][0] + 0.5;
+    run.py = route[best][1] + 0.5;
+    run.facing = 1;
+    run.moving = true;
+    run.tideY = level.size * 0.56;
+    run.time = 27.4; run.steps = 86;
+    run.hasKey = true;
+    run.pearlsTaken.add(0);
+    run.checkpoint = { x: level.checkpoint.x, y: level.checkpoint.y, lit: true };
+    spawnParticles('splash', run.px, run.tideY);
+  } else if (name === 'drain') {
+    startLevel(3);
+    const route = revealRoute(0.5);
+    const crank = run.cranks[0];
+    run.px = crank.x + 1.35; run.py = crank.y + 0.5;
+    run.facing = -1;
+    run.moving = true;
+    crank.spin = 1; crank.cooldown = 17;
+    run.tideY = level.size * 0.6;
+    run.time = 31.8; run.steps = 104;
+    run.pearlsTaken.add(0); run.pearlsTaken.add(1);
+    spawnParticles('crank', crank.x + 0.5, crank.y + 0.5);
+    showToast('⚙ Sluice open — tide draining!', 999);
+  } else if (name === 'deep') {
+    startLevel(5);
+    const route = revealRoute(0.8);
+    // A high cell on the route, tide already at the keeper's waist.
+    let best = Math.floor(route.length * 0.74);
+    for (let i = Math.floor(route.length * 0.55); i < route.length * 0.88; i++) {
+      if (route[i][1] < route[best][1]) best = i;
+    }
+    run.px = route[best][0] + 0.5;
+    run.py = route[best][1] + 0.5;
+    run.facing = 1;
+    run.moving = true;
+    run.tideY = run.py - 0.42;
+    run.submerged = true;
+    run.air = AIR_SECONDS * 0.55;
+    run.time = 52.6; run.steps = 168;
+    run.hasKey = true; run.gateOpen = true; run.gateAnim = 1;
+    run.pearlsTaken.add(0); run.pearlsTaken.add(2);
+    run.checkpoint = { x: level.checkpoint.x, y: level.checkpoint.y, lit: true };
+    spawnParticles('splash', run.px, run.tideY);
+  } else if (name === 'win') {
+    startLevel(1);
+    const route = revealRoute(1);
+    poseAt(route, 0.99);
+    run.tideY = level.size * 0.48;
+    run.time = 39.2; run.steps = 121;
+    run.hasKey = true; run.gateOpen = true; run.gateAnim = 1;
+    run.pearlsTaken.add(0); run.pearlsTaken.add(1); run.pearlsTaken.add(2);
+    run.won = true; run.winTime = 39.2;
+    spawnParticles('win', level.exit[0] + 0.5, level.exit[1] + 0.5);
+    showWin();
+  }
+  updateHud();
+}
+
+// --- wiring ---------------------------------------------------------------
 window.addEventListener('keydown', (e) => {
-  if (KEYMAP[e.code]) {
-    game.keys.add(KEYMAP[e.code]);
-    e.preventDefault();
-    if (game.state === 'title') startRun();
-  } else if (e.code === 'KeyR') {
-    loadLevel(game.levelIndex);
-    startRun();
-  } else if (e.code === 'KeyM') {
-    toggleSound();
-  } else if (e.code === 'Enter' && game.state === 'title') {
-    startRun();
+  const k = e.key.toLowerCase();
+  if (['arrowleft', 'arrowright', 'arrowup', 'arrowdown', ' '].includes(k)) e.preventDefault();
+  keys.add(k);
+  unlockAudio();
+  if (k === 'r') startLevel(levelIndex);
+  if (k === 'm') toggleSound();
+});
+window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
+
+board.addEventListener('pointerdown', (e) => {
+  unlockAudio();
+  const rect = board.getBoundingClientRect();
+  const cellPx = rect.width / level.size;
+  const tx = Math.floor((e.clientX - rect.left) / cellPx);
+  const ty = Math.floor((e.clientY - rect.top) / cellPx);
+  if (tx >= 0 && ty >= 0 && tx < level.size && ty < level.size) {
+    if (!routeTo(run, tx, ty)) sfx.bump();
   }
 });
-window.addEventListener('keyup', (e) => {
-  if (KEYMAP[e.code]) game.keys.delete(KEYMAP[e.code]);
-});
-
-// Hold the mouse (or a finger) off-centre to tilt toward it.
-function pointerTilt(e) {
-  const rect = boardCanvas.getBoundingClientRect();
-  const cx = rect.left + rect.width / 2;
-  const cy = rect.top + rect.height / 2;
-  const scale = rect.width * 0.36;
-  game.pointer = {
-    x: Math.max(-1, Math.min(1, (e.clientX - cx) / scale)),
-    y: Math.max(-1, Math.min(1, (e.clientY - cy) / scale)),
-  };
-}
-boardCanvas.addEventListener('pointerdown', (e) => {
-  if (game.state === 'title') startRun();
-  boardCanvas.setPointerCapture(e.pointerId);
-  pointerTilt(e);
-});
-boardCanvas.addEventListener('pointermove', (e) => {
-  if (game.pointer) pointerTilt(e);
-});
-for (const ev of ['pointerup', 'pointercancel']) {
-  boardCanvas.addEventListener(ev, () => { game.pointer = null; });
-}
 
 function toggleSound() {
-  audio.enabled = !audio.enabled;
-  if (!audio.enabled) audio.setRoll(0);
-  document.getElementById('btn-sound').textContent = audio.enabled ? 'SOUND ON' : 'SOUND OFF';
-}
-document.getElementById('btn-restart').onclick = () => { loadLevel(game.levelIndex); startRun(); };
-document.getElementById('btn-levels').onclick = () => showLevels();
-document.getElementById('btn-sound').onclick = () => toggleSound();
-
-// Screenshot poses: real game state, arranged deterministically so the
-// dossier shots show a run mid-flight instead of an idle board.
-//   ?shot=cover  Crosswind Halls, marble mid-route, map half rolled
-//   ?shot=gate   Brass Gates, button pressed, gate sliding open
-//   ?shot=deep   Tumblewick Deep, checkpoint lit near the holes
-//   ?shot=win    First Tilt sunk, rating banner over the board
-function poseShot(name) {
-  const routePose = (levelIndex, frac, seconds, tilts, stars) => {
-    loadLevel(levelIndex);
-    const board = game.board;
-    const route = findRoute(board,
-      { x: Math.floor(board.start.x), y: Math.floor(board.start.y) },
-      { x: Math.floor(board.exit.x), y: Math.floor(board.exit.y) }, true);
-    const at = Math.min(route.length - 1, Math.floor(route.length * frac));
-    for (let i = 0; i <= at; i++) {
-      game.ball.x = route[i].x;
-      game.ball.y = route[i].y;
-      markVisited();
-      const c = cellOf(game.ball);
-      for (let y = c.y - 3; y <= c.y + 3; y++) {
-        for (let x = c.x - 3; x <= c.x + 3; x++) {
-          if (x >= 0 && y >= 0 && x < board.w && y < board.h) {
-            game.visited.add(x + ',' + y);
-          }
-        }
-      }
-    }
-    game.trail = route.slice(Math.max(0, at - 14), at + 1)
-      .map((p) => ({ x: p.x, y: p.y }));
-    board.stars.slice(0, stars).forEach((s) => { s.taken = true; });
-    game.elapsed = seconds;
-    game.tilts = tilts;
-    game.started = true;
-    game.state = 'playing';
-    hideBanner();
-    updateHud();
-  };
-  if (name === 'cover') {
-    routePose(4, 0.74, 23.4, 14, 1);
-    game.tilt = { x: 0.55, y: 0.3 };
-  } else if (name === 'gate') {
-    routePose(2, 0.86, 31.7, 19, 2);
-    game.board.buttons.forEach((b) => { b.pressed = true; });
-    game.board.gates.forEach((g) => { g.open = 0.55; });
-    game.tilt = { x: 0.4, y: 0.65 };
-  } else if (name === 'deep') {
-    routePose(5, 0.68, 47.2, 26, 1);
-    game.checkpointLit = true;
-    game.tilt = { x: -0.3, y: 0.6 };
-  } else if (name === 'win') {
-    routePose(0, 1, 19.8, 11, 3);
-    game.ball.x = game.board.exit.x;
-    game.ball.y = game.board.exit.y;
-    winRun();
-  }
+  setSound(!soundEnabled());
+  el('btn-sound').textContent = soundEnabled() ? 'SOUND ON' : 'SOUND OFF';
+  if (soundEnabled()) unlockAudio();
 }
 
-loadLevel(0);
-const shot = new URLSearchParams(location.search).get('shot');
-if (shot) poseShot(shot);
-else showTitle();
+el('btn-restart').addEventListener('click', () => { unlockAudio(); startLevel(levelIndex); });
+el('btn-levels').addEventListener('click', () => { unlockAudio(); showLevels(); });
+el('btn-sound').addEventListener('click', toggleSound);
+
+startLevel(0);
+if (shot) setupShot(shot);
 requestAnimationFrame(frame);
